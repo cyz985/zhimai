@@ -1,0 +1,48 @@
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+
+interface PageShellProps {
+  title: string
+  description?: string
+  backTo?: { to: string; label: string }
+  actions?: ReactNode
+  children: ReactNode
+}
+
+/** 内页统一骨架：返回入口 + 标题 + 内容区，不做固定悬浮导航栏 */
+export default function PageShell({ title, description, backTo, actions, children }: PageShellProps) {
+  return (
+    <div className="flex min-h-full flex-col">
+      <header className="border-b border-line bg-canvas">
+        <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-10 py-5">
+          {backTo ? (
+            <Link
+              to={backTo.to}
+              className="inline-flex w-fit items-center gap-1.5 text-hint text-muted transition-colors hover:text-primary"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M9.5 3.5 5 8l4.5 4.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {backTo.label}
+            </Link>
+          ) : null}
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-page font-semibold tracking-tight text-ink">{title}</h1>
+              {description ? <p className="mt-1.5 max-w-[620px] text-body text-muted">{description}</p> : null}
+            </div>
+            {actions ? <div className="flex items-center gap-3">{actions}</div> : null}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-[1180px] flex-1 px-10 py-8">{children}</main>
+    </div>
+  )
+}

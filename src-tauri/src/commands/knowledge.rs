@@ -1,0 +1,31 @@
+use tauri::State;
+
+use crate::ai::structure::NoteCardDraft;
+use crate::db::knowledge::{self, CreateCardsOutcome, KnowledgePointNode};
+use crate::error::AppError;
+use crate::AppState;
+
+/// 图谱节点列表：首页据此渲染知识点与前置连线
+#[tauri::command]
+pub fn list_knowledge_points(
+    state: State<'_, AppState>,
+) -> Result<Vec<KnowledgePointNode>, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    knowledge::list_points(&connection)
+}
+
+/// 用户确认后把知识卡写入知识点库（单事务，失败回滚）
+#[tauri::command]
+pub fn create_knowledge_cards(
+    state: State<'_, AppState>,
+    cards: Vec<NoteCardDraft>,
+) -> Result<CreateCardsOutcome, AppError> {
+    let mut connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    knowledge::create_cards(&mut connection, cards)
+}

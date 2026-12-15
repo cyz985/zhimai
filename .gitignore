@@ -1,0 +1,24 @@
+node_modules/
+dist/
+dist-ssr/
+
+# 密钥与环境变量：只提交示例文件
+.env
+.env.*
+!.env.example
+
+# 本地数据库与图片（含 WAL 临时文件）
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+images/
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

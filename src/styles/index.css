@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-primary/40 ring-offset-2 ring-offset-canvas;
+  }
+}
+
+@layer components {
+  .card-surface {
+    @apply rounded-card border border-line bg-paper shadow-card;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-body font-medium text-white transition-transform duration-150 hover:-translate-y-0.5 hover:bg-primary-dark disabled:translate-y-0 disabled:cursor-not-allowed disabled:bg-primary/35;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 rounded-lg border border-line bg-paper px-4 py-2.5 text-body font-medium text-ink transition-transform duration-150 hover:-translate-y-0.5 hover:border-primary/40 disabled:translate-y-0 disabled:cursor-not-allowed disabled:text-muted;
+  }
+
+  .field-label {
+    @apply text-body font-medium text-ink;
+  }
+
+  .field-hint {
+    @apply text-hint text-muted;
+  }
+}
