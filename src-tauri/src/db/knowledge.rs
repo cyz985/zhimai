@@ -7,15 +7,22 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use crate::ai::structure::NoteCardDraft;
+use crate::ai::structure::{NoteCardDraft, QuizItem};
 use crate::error::AppError;
 
 /// 知识点总数上限：与 PRD 的 30 节点约束一致，到顶后先合并再导入
 pub const MAX_POINTS: i64 = 30;
 /// 新导入的知识点统一从 50 起步：既不是薄弱也不是已掌握
-const INITIAL_MASTERY: i64 = 50;
+pub const INITIAL_MASTERY: i64 = 50;
+/// 由错题长出来的知识点从 20 起步：先天的薄弱节点，
+/// 这样复习回写一次就能看到「红 → 黄」，而不是停留在中间灰区看不出变化。
+pub const INITIAL_MASTERY_FROM_MISTAKE: i64 = 20;
+/// 来源字段的业务值：与迁移 002 的 CHECK 约束保持一致
+pub const SOURCE_NOTE: &str = "笔记生成";
 /// 卡片字段的落库长度上限，防止模型返回超长文本把卡片撑爆
 const MAX_FIELD_CHARS: usize = 600;
+/// 单张卡最多保留 4 条核心要点，与结构化阶段的清洗规则一致
+const MAX_KEY_POINTS: usize = 4;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +33,20 @@ pub struct KnowledgePointNode {
     pub mastery: i64,
     pub mistakes_count: i64,
     pub prerequisite_id: Option<i64>,
+}
+
+/// 知识卡列表用的完整卡片：要点从 summary 按行还原，自测题从 quiz_json 解析
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeCard {
+    pub id: i64,
+    pub name: String,
+    pub key_points: Vec<String>,
+    pub memory_hint: String,
+    pub quiz: Vec<QuizItem>,
+    pub source_quote: String,
+    pub mastery: i64,
+    pub source: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +92,50 @@ pub fn list_points(connection: &Connection) -> Result<Vec<KnowledgePointNode>, A
     Ok(points)
 }
 
+/// 知识卡列表：把 summary 按行还原成核心要点，自测题从 quiz_json 解析
+pub fn list_cards(connection: &Connection) -> Result<Vec<KnowledgeCard>, AppError> {
+    let mut statement = connection.prepare(
+        "SELECT id, name, summary, memory_hint, quiz_json, source_quote, mastery, source \
+         FROM knowledge_points ORDER BY id DESC LIMIT ?1",
+    )?;
+    let rows = statement.query_map(params![MAX_POINTS], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+
+    let mut cards: Vec<KnowledgeCard> = Vec::new();
+    for row in rows {
+        let (id, name, summary, memory_hint, quiz_json, source_quote, mastery, source) = row?;
+        let key_points = summary
+            .lines()
+            .map(|line| line.trim())
+            .filter(|line| !line.is_empty())
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>();
+        // 历史数据或手工改库可能让 quiz_json 坏掉：解析失败当无题处理，不拖垮整页
+        let quiz = serde_json::from_str::<Vec<QuizItem>>(&quiz_json).unwrap_or_default();
+        cards.push(KnowledgeCard {
+            id,
+            name,
+            key_points,
+            memory_hint,
+            quiz,
+            source_quote,
+            mastery,
+            source,
+        });
+    }
+    Ok(cards)
+}
+
 /// 只做内存清洗：去空名、去重、修剪字段，不触碰数据库
 fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
     let mut cleaned: Vec<NoteCardDraft> = Vec::new();
@@ -79,6 +144,23 @@ fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
         if name.is_empty() || cleaned.iter().any(|existing| existing.name == name) {
             continue;
         }
+
+        let mut key_points: Vec<String> = Vec::new();
+        for candidate in &card.key_points {
+            let value = clamp_field(candidate);
+            if value.is_empty() || key_points.contains(&value) {
+                continue;
+            }
+            key_points.push(value);
+            if key_points.len() >= MAX_KEY_POINTS {
+                break;
+            }
+        }
+        // 用户在审核时可能删光了要点：这种卡不入库，避免出现空知识点
+        if key_points.is_empty() {
+            continue;
+        }
+
         let mut prerequisites: Vec<String> = Vec::new();
         for candidate in &card.prerequisites {
             let value = clamp_field(candidate);
@@ -90,14 +172,14 @@ fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
 
         cleaned.push(NoteCardDraft {
             name,
-            summary: clamp_field(&card.summary),
+            key_points,
             memory_hint: clamp_field(&card.memory_hint),
             quiz: card
                 .quiz
                 .into_iter()
                 .filter(|item| !item.q.trim().is_empty() && !item.a.trim().is_empty())
-                .take(3)
-                .map(|item| crate::ai::structure::QuizItem {
+                .take(2)
+                .map(|item| QuizItem {
                     q: clamp_field(&item.q),
                     a: clamp_field(&item.a),
                 })
@@ -109,10 +191,7 @@ fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
     cleaned
 }
 
-fn find_id_by_name(
-    connection: &Connection,
-    name: &str,
-) -> Result<Option<i64>, AppError> {
+fn find_id_by_name(connection: &Connection, name: &str) -> Result<Option<i64>, AppError> {
     let found = connection
         .query_row(
             "SELECT id FROM knowledge_points WHERE name = ?1 LIMIT 1",
@@ -136,7 +215,9 @@ pub fn create_cards(
     }
 
     let existing: i64 =
-        connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| row.get(0))?;
+        connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| {
+            row.get(0)
+        })?;
     if existing >= MAX_POINTS {
         return Err(AppError::InvalidInput(format!(
             "知识点已有 {existing} 个，达到 {MAX_POINTS} 个上限。请先在图谱里合并或删除已有节点再导入"
@@ -176,29 +257,32 @@ pub fn create_cards(
         )));
     }
 
-    // 第二步：插入卡片，掌握度统一从 50 起步
+    // 第二步：插入卡片，掌握度统一从 50 起步，来源固定记为「笔记生成」
     let mut created: Vec<KnowledgePointNode> = Vec::new();
     for card in &to_insert {
         let quiz_json = serde_json::to_string(&card.quiz)
             .map_err(|error| AppError::Application(format!("自测题序列化失败：{error}")))?;
+        // summary 列存 2-4 条核心要点，按行分隔，读取时可直接还原成列表
+        let key_points = card.key_points.join("\n");
         transaction.execute(
             "INSERT INTO knowledge_points \
              (name, summary, memory_hint, quiz_json, source_quote, related_ids, mastery, mistakes_count, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, 0, 'note', ?7, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, 0, ?7, ?8, ?8)",
             params![
                 card.name,
-                card.summary,
+                key_points,
                 card.memory_hint,
                 quiz_json,
                 card.source_quote,
                 INITIAL_MASTERY,
+                SOURCE_NOTE,
                 now
             ],
         )?;
         created.push(KnowledgePointNode {
             id: transaction.last_insert_rowid(),
             name: card.name.clone(),
-            summary: card.summary.clone(),
+            summary: key_points,
             mastery: INITIAL_MASTERY,
             mistakes_count: 0,
             prerequisite_id: None,
@@ -217,7 +301,9 @@ pub fn create_cards(
             let Some(found_id) = find_id_by_name(&transaction, name)? else {
                 continue;
             };
-            if found_id == self_id || related.contains(&found_id) || prerequisite_id == Some(found_id)
+            if found_id == self_id
+                || related.contains(&found_id)
+                || prerequisite_id == Some(found_id)
             {
                 continue;
             }

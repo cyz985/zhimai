@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useKnowledgePoints } from '../features/graph/useKnowledgePoints'
 import { useDbHealth } from '../features/system/useDbHealth'
-import { MASTERY_THRESHOLDS, MAX_KNOWLEDGE_POINTS } from '../lib/constants'
+import { MASTERY_BAND_HEX, MAX_KNOWLEDGE_POINTS, masteryBand } from '../lib/constants'
 import type { DbState, KnowledgePointNode } from '../lib/types'
 
 const VIEW_WIDTH = 840
@@ -82,11 +82,9 @@ function DbStatus({ state }: { state: DbState }) {
   )
 }
 
-/** 掌握度 → 颜色：阈值只在 lib/constants.ts 定义 */
+/** 掌握度 → 颜色：档位与色值只在 lib/constants.ts 定义 */
 function masteryColor(mastery: number): string {
-  if (mastery < MASTERY_THRESHOLDS.weak) return '#C0503F'
-  if (mastery < MASTERY_THRESHOLDS.solid) return '#C99A3E'
-  return '#4C8C5A'
+  return MASTERY_BAND_HEX[masteryBand(mastery)]
 }
 
 function shortenName(name: string): string {
@@ -282,11 +280,17 @@ export default function GraphPage() {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <Link to="/cards" className="btn-ghost">
+              知识卡
+            </Link>
             <Link to="/notes/import" className="btn-primary">
               导入笔记
             </Link>
             <Link to="/mistakes/new" className="btn-ghost">
               记录错题
+            </Link>
+            <Link to="/settings" className="btn-ghost">
+              设置
             </Link>
           </div>
         </div>

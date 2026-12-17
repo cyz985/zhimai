@@ -1,5 +1,8 @@
 pub mod ai;
+pub mod diagnoses;
 pub mod knowledge;
+pub mod mistakes;
+pub mod settings;
 
 use tauri::State;
 

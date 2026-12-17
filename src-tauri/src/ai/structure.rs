@@ -10,11 +10,15 @@ use crate::error::AppError;
 
 /// 一页笔记最多出 3 张卡：与界面文案一致，也避免一次导入把图谱节点顶到上限
 const MAX_CARDS: usize = 3;
-/// 单张卡最多 3 道自测题：过多会让卡片在右侧抽屉里读不完
-const MAX_QUIZ: usize = 3;
+/// 自测题 1-2 道：题目过多会超出卡片阅读范围，产品规格也只要 1-2 道
+const MAX_QUIZ: usize = 2;
+/// 核心要点 2-4 条：少于 2 条撑不起一个知识点，多于 4 条卡片读不完
+const MAX_KEY_POINTS: usize = 4;
 /// 单张卡最多 3 个前置知识点：只保留最直接的依赖，避免星形连接
 const MAX_PREREQUISITES: usize = 3;
 const MAX_NAME_CHARS: usize = 40;
+/// 单条核心要点控制在 120 字内：要点要能一眼读完，长段落属于讲解而非要点
+const MAX_POINT_CHARS: usize = 120;
 const MAX_TEXT_CHARS: usize = 400;
 const MAX_QUOTE_CHARS: usize = 600;
 /// 太短的输入无法稳定拆出知识点，提前拦下比让模型瞎编更好
@@ -22,15 +26,20 @@ const MIN_NOTE_CHARS: usize = 10;
 /// 与前端输入框上限保持一致：超出部分直接截断，不让超长文本拖慢请求
 const MAX_NOTE_CHARS: usize = 8000;
 
-const SYSTEM_PROMPT: &str = "你是「知脉」的课程笔记整理助手。你把学生的一页笔记拆成 1-3 张知识点卡片。\
-你只输出 json 对象，形如 {\"cards\":[{\"name\":\"\",\"summary\":\"\",\"memoryHint\":\"\",\
+/// 提示词策略（作业要求）：角色约束 + 字段契约 + 拒绝策略，三部分都写在这个常量里。
+/// 改提示词只改这里，不散落到调用处，方便后续对比不同版本效果。
+const SYSTEM_PROMPT: &str =
+    "你是「知脉」的课程笔记整理助手。你把学生的一页笔记整理成 1-3 张知识卡。\
+你只输出 json 对象，形如 {\"cards\":[{\"name\":\"\",\"keyPoints\":[\"\"],\"memoryHint\":\"\",\
 \"quiz\":[{\"q\":\"\",\"a\":\"\"}],\"sourceQuote\":\"\",\"prerequisites\":[\"\"]}]}。\
-要求：name 是知识点名称，不超过 20 字，必须能在笔记里找到依据；\
-summary 用 1-3 句中文讲清这个知识点是什么；\
-memoryHint 给一个便于记忆的短句或口诀，没有把握就留空；\
-quiz 出 1-2 道能从笔记内容回答的自测题，问题和答案都要基于笔记；\
-sourceQuote 摘录笔记中对应的原句，最多 60 字；\
-prerequisites 只填笔记中或常识里明确存在的前置知识点名称，没有就给空数组；\
+要求：\
+1. name 是知识点名称，不超过 20 字，必须能在笔记里找到依据；\
+2. keyPoints 是 2-4 条核心要点，每条一句话，按笔记原有顺序排列，不编造笔记里没有的结论；\
+3. memoryHint 给一句好记的话或类比，没有把握就留空；\
+4. quiz 出 1-2 道能直接用笔记内容回答的自测题，问题和答案都必须基于笔记；\
+5. sourceQuote 摘录笔记中对应的原句，最多 60 字；\
+6. prerequisites 只填笔记中或常识里明确存在的前置知识点名称，没有就给空数组；\
+7. 笔记信息不足以支撑一张卡时返回 {\"cards\":[]}，不要凑数，也不要编造；\
 不要输出 json 以外的任何文字，不要输出代码块标记。";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,7 +53,8 @@ pub struct QuizItem {
 #[serde(rename_all = "camelCase")]
 pub struct NoteCardDraft {
     pub name: String,
-    pub summary: String,
+    /// 核心要点 2-4 条：入库时按行拼接进 knowledge_points.summary
+    pub key_points: Vec<String>,
     pub memory_hint: String,
     pub quiz: Vec<QuizItem>,
     /// 笔记中的原句依据：用户可据此核对模型是否在编
@@ -62,7 +72,7 @@ struct RawResponse {
 #[serde(default, rename_all = "camelCase")]
 struct RawCard {
     name: String,
-    summary: String,
+    key_points: Vec<String>,
     memory_hint: String,
     quiz: Vec<QuizItem>,
     source_quote: String,
@@ -89,10 +99,26 @@ fn extract_json_object(raw: &str) -> &str {
     }
 }
 
-/// 单张草稿的清洗：空名字的卡直接丢弃，长度与数量都按上限截断
+/// 单张草稿的清洗：空名字 / 没有要点的卡直接丢弃，长度与数量都按上限截断
 fn normalize_card(raw: RawCard) -> Option<NoteCardDraft> {
     let name = clamp(&raw.name, MAX_NAME_CHARS);
     if name.is_empty() {
+        return None;
+    }
+
+    let mut key_points: Vec<String> = Vec::new();
+    for candidate in &raw.key_points {
+        let cleaned = clamp(candidate, MAX_POINT_CHARS);
+        if cleaned.is_empty() || key_points.contains(&cleaned) {
+            continue;
+        }
+        key_points.push(cleaned);
+        if key_points.len() >= MAX_KEY_POINTS {
+            break;
+        }
+    }
+    // 没有核心要点的卡无法自测也无法复习，宁可少一张也不入库半成品
+    if key_points.is_empty() {
         return None;
     }
 
@@ -122,7 +148,7 @@ fn normalize_card(raw: RawCard) -> Option<NoteCardDraft> {
 
     Some(NoteCardDraft {
         name,
-        summary: clamp(&raw.summary, MAX_TEXT_CHARS),
+        key_points,
         memory_hint: clamp(&raw.memory_hint, MAX_TEXT_CHARS),
         quiz,
         source_quote: clamp(&raw.source_quote, MAX_QUOTE_CHARS),

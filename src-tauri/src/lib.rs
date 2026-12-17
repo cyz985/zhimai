@@ -1,5 +1,6 @@
 mod ai;
 mod commands;
+mod config;
 mod db;
 mod error;
 
@@ -36,7 +37,20 @@ pub fn run() {
             commands::ai::ai_describe_image,
             commands::ai::ai_structure_note,
             commands::knowledge::list_knowledge_points,
-            commands::knowledge::create_knowledge_cards
+            commands::knowledge::list_knowledge_cards,
+            commands::knowledge::create_knowledge_cards,
+            commands::mistakes::ai_recognize_mistake,
+            commands::mistakes::ai_match_mistake,
+            commands::mistakes::confirm_mistake,
+            commands::mistakes::list_mistakes,
+            commands::diagnoses::get_mistake_context,
+            commands::diagnoses::ai_generate_explanation,
+            commands::diagnoses::ai_generate_review_plan,
+            commands::diagnoses::save_diagnosis,
+            commands::diagnoses::submit_review,
+            commands::settings::get_api_key_status,
+            commands::settings::save_api_keys,
+            commands::settings::test_deepseek_connection
         ])
         .run(tauri::generate_context!())
         .expect("知脉启动失败");

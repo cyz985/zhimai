@@ -137,6 +137,7 @@ export default function NoteImportPage() {
         status: 'drafts',
         entries: cards.map((card) => ({ key: crypto.randomUUID(), card })),
       })
+      setToast({ tone: 'success', message: `已生成 ${cards.length} 张知识卡草稿，检查后确认入库` })
     } catch (error) {
       setGenerate({
         status: 'error',
@@ -169,11 +170,25 @@ export default function NoteImportPage() {
   /** 用户明确点确认后才写库；失败保留草稿，方便改完再试 */
   const handleConfirm = async () => {
     if (generate.status !== 'drafts') return
+    // 名称与要点都去掉首尾空白再校验：避免只输入空格也通过
     const cards = generate.entries
       .map((entry) => entry.card)
-      .filter((card) => card.name.trim().length > 0)
+      .map((card) => ({
+        ...card,
+        name: card.name.trim(),
+        keyPoints: card.keyPoints.map((point) => point.trim()).filter((point) => point.length > 0),
+      }))
+      .filter((card) => card.name.length > 0)
     if (cards.length === 0) {
       setToast({ tone: 'error', message: '每张卡都需要一个知识点名称' })
+      return
+    }
+    const insufficient = cards.findIndex((card) => card.keyPoints.length < 2)
+    if (insufficient >= 0) {
+      setToast({
+        tone: 'error',
+        message: `第 ${insufficient + 1} 张卡的核心要点不足 2 条，补全后再入库`,
+      })
       return
     }
 
@@ -286,7 +301,7 @@ export default function NoteImportPage() {
           <div>
             <h2 className="text-subtitle font-semibold">③ 确认知识卡</h2>
             <p className="mt-1 text-hint text-muted">
-              AI 只产出草稿：名称、讲解、自测题都能改，点「确认入库」才写入本地数据库。
+              AI 只产出草稿：名称、核心要点、记忆提示、自测题都能改，点「确认入库」才写入本地数据库。
             </p>
           </div>
           <PendingTag>{`节点上限 ${MAX_KNOWLEDGE_POINTS}`}</PendingTag>
@@ -303,6 +318,9 @@ export default function NoteImportPage() {
               </p>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
+              <Link to="/cards" className="btn-primary">
+                查看知识卡
+              </Link>
               <Link to="/" className="btn-ghost">
                 去知识图谱看看
               </Link>

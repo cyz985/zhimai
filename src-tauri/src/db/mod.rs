@@ -1,16 +1,24 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
 
+pub mod diagnoses;
 pub mod knowledge;
+pub mod mastery;
+pub mod mistakes;
 
 const DB_FILE_NAME: &str = "zhimai.db";
+/// 数据目录固定在 D 盘：不占用 C 盘，也不随应用卸载或重装丢失。
+/// 设置页保存的 config.json 也放在这里，因此对 crate 内其他模块可见。
+pub(crate) const DATA_DIR: &str = r"D:\zhimai-data";
 const MIGRATION_001: &str = include_str!("../../migrations/001_init.sql");
+const MIGRATION_002: &str = include_str!("../../migrations/002_source_label.sql");
+const MIGRATION_003: &str = include_str!("../../migrations/003_diagnosis_detail.sql");
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,22 +29,51 @@ pub struct DbHealth {
     pub journal_mode: String,
 }
 
-/// 数据库文件固定在应用数据目录：%APPDATA%\com.zhimai.desktop\zhimai.db
+/// 数据库文件固定放在 D:\zhimai-data\zhimai.db。
+/// 首次启动若新位置还没有库，会把旧版 %APPDATA% 下的库连同 WAL 一起搬过来。
 pub fn database_path(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| AppError::Filesystem(error.to_string()))?;
+    let dir = PathBuf::from(DATA_DIR);
     std::fs::create_dir_all(&dir)?;
-    Ok(dir.join(DB_FILE_NAME))
+    let path = dir.join(DB_FILE_NAME);
+    copy_legacy_database(app, &path)?;
+    Ok(path)
+}
+
+/// 旧库只复制不删除：迁移成功后原文件留在原处，用户确认数据无误后可自行清理
+fn copy_legacy_database(app: &AppHandle, path: &Path) -> Result<(), AppError> {
+    if path.exists() {
+        return Ok(());
+    }
+    let legacy = match app.path().app_data_dir() {
+        Ok(dir) => dir.join(DB_FILE_NAME),
+        Err(_) => return Ok(()),
+    };
+    if !legacy.exists() {
+        return Ok(());
+    }
+    copy_database_files(&legacy, path)
+}
+
+/// 复制主库与 WAL 附属文件：WAL 模式的最新数据可能还在 -wal 里，必须一起搬
+fn copy_database_files(legacy: &Path, path: &Path) -> Result<(), AppError> {
+    std::fs::copy(legacy, path)?;
+    for suffix in ["-wal", "-shm"] {
+        let source = PathBuf::from(format!("{}{}", legacy.display(), suffix));
+        if source.exists() {
+            let target = PathBuf::from(format!("{}{}", path.display(), suffix));
+            std::fs::copy(&source, &target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn open(path: &Path) -> Result<Connection, AppError> {
     let mut connection = Connection::open(path)?;
     // WAL 让读写更稳；数据仍保存在单个本地文件中，重启应用不丢
     connection.pragma_update(None, "journal_mode", "WAL")?;
-    connection.pragma_update(None, "foreign_keys", "ON")?;
+    // 先跑迁移再开外键：002 需要重建 knowledge_points（SQLite 官方 12 步流程要求关闭外键）
     migrate(&mut connection)?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
     Ok(connection)
 }
 
@@ -45,9 +82,17 @@ fn migrate(connection: &mut Connection) -> Result<(), AppError> {
         "CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
     )?;
 
+    apply_migration(connection, 1, MIGRATION_001)?;
+    apply_migration(connection, 2, MIGRATION_002)?;
+    apply_migration(connection, 3, MIGRATION_003)?;
+    Ok(())
+}
+
+/// 幂等执行单个迁移：已记录的版本直接跳过，保证重启不会重复重建表
+fn apply_migration(connection: &mut Connection, version: i64, sql: &str) -> Result<(), AppError> {
     let applied: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM _migrations WHERE version = 1",
-        [],
+        "SELECT COUNT(*) FROM _migrations WHERE version = ?1",
+        [version],
         |row| row.get(0),
     )?;
     if applied > 0 {
@@ -55,10 +100,10 @@ fn migrate(connection: &mut Connection) -> Result<(), AppError> {
     }
 
     let transaction = connection.transaction()?;
-    transaction.execute_batch(MIGRATION_001)?;
+    transaction.execute_batch(sql)?;
     transaction.execute(
-        "INSERT INTO _migrations (version, applied_at) VALUES (1, ?1)",
-        [Utc::now().to_rfc3339()],
+        "INSERT INTO _migrations (version, applied_at) VALUES (?1, ?2)",
+        params![version, Utc::now().to_rfc3339()],
     )?;
     transaction.commit()?;
     Ok(())
@@ -76,9 +121,10 @@ pub fn health(connection: &Connection, path: &Path) -> Result<DbHealth, AppError
         .collect::<Result<Vec<_>, _>>()?;
 
     let knowledge_count: i64 =
-        connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| row.get(0))?;
-    let journal_mode: String =
-        connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| {
+            row.get(0)
+        })?;
+    let journal_mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
 
     Ok(DbHealth {
         path: path.display().to_string(),
@@ -86,4 +132,115 @@ pub fn health(connection: &Connection, path: &Path) -> Result<DbHealth, AppError
         knowledge_count,
         journal_mode,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::structure::{NoteCardDraft, QuizItem};
+
+    /// 造一个「已跑过 001」的旧库，用来验证 002 的升级路径
+    fn legacy_connection() -> Connection {
+        let connection = Connection::open_in_memory().expect("打开内存数据库");
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+            )
+            .expect("建迁移表");
+        connection.execute_batch(MIGRATION_001).expect("执行 001");
+        connection
+            .execute(
+                "INSERT INTO _migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .expect("记录版本 1");
+        connection
+    }
+
+    #[test]
+    fn migration_two_maps_legacy_source_labels() {
+        let mut connection = legacy_connection();
+        connection
+            .execute(
+                "INSERT INTO knowledge_points (name, source, created_at, updated_at) \
+                 VALUES ('旧笔记', 'note', '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("写入旧数据");
+
+        migrate(&mut connection).expect("执行 002");
+
+        let source: String = connection
+            .query_row(
+                "SELECT source FROM knowledge_points WHERE name = '旧笔记'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("读取来源");
+        assert_eq!(source, "笔记生成");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM _migrations", [], |row| row.get(0))
+            .expect("读取版本");
+        // 老库升级后会一路补到最新版本（003 补诊断详情字段）
+        assert_eq!(version, 3);
+    }
+
+    #[test]
+    fn create_cards_writes_source_mastery_and_key_points() {
+        let mut connection = legacy_connection();
+        migrate(&mut connection).expect("执行 002");
+
+        let cards = vec![NoteCardDraft {
+            name: "光反应".to_string(),
+            key_points: vec![
+                "在类囊体薄膜上进行".to_string(),
+                "产生 ATP 与 NADPH".to_string(),
+            ],
+            memory_hint: "膜上取光".to_string(),
+            quiz: vec![QuizItem {
+                q: "光反应在哪进行？".to_string(),
+                a: "类囊体薄膜".to_string(),
+            }],
+            source_quote: "光反应在类囊体薄膜上进行".to_string(),
+            prerequisites: vec![],
+        }];
+
+        let outcome = knowledge::create_cards(&mut connection, cards).expect("写入知识卡");
+        assert_eq!(outcome.created.len(), 1);
+        assert_eq!(outcome.created[0].mastery, 50);
+        assert_eq!(outcome.total, 1);
+
+        let (source, summary): (String, String) = connection
+            .query_row(
+                "SELECT source, summary FROM knowledge_points WHERE name = '光反应'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("读取落库结果");
+        assert_eq!(source, "笔记生成");
+        assert_eq!(summary, "在类囊体薄膜上进行\n产生 ATP 与 NADPH");
+    }
+
+    #[test]
+    fn legacy_database_is_copied_with_wal_files() {
+        let base = std::env::temp_dir().join(format!("zhimai-db-copy-{}", std::process::id()));
+        let legacy_dir = base.join("legacy");
+        let target_dir = base.join("target");
+        std::fs::create_dir_all(&legacy_dir).expect("建旧库目录");
+        std::fs::create_dir_all(&target_dir).expect("建新库目录");
+
+        let legacy = legacy_dir.join(DB_FILE_NAME);
+        let target = target_dir.join(DB_FILE_NAME);
+        std::fs::write(&legacy, b"db").expect("写主库");
+        std::fs::write(format!("{}-wal", legacy.display()), b"wal").expect("写 WAL");
+
+        copy_database_files(&legacy, &target).expect("复制旧库");
+
+        assert_eq!(std::fs::read(&target).expect("读新库"), b"db");
+        assert_eq!(
+            std::fs::read(format!("{}-wal", target.display())).expect("读新 WAL"),
+            b"wal"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
 }

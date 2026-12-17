@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { isTauriRuntime } from './db'
-import type { CreateCardsOutcome, KnowledgePointNode, NoteCardDraft } from './types'
+import type { CreateCardsOutcome, KnowledgeCard, KnowledgePointNode, NoteCardDraft } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -44,6 +44,16 @@ export async function fetchKnowledgePoints(): Promise<KnowledgePointNode[]> {
   assertRuntime()
   try {
     return await invoke<KnowledgePointNode[]>('list_knowledge_points')
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 知识卡列表：含核心要点、记忆提示与自测题，供列表页完整展示 */
+export async function fetchKnowledgeCards(): Promise<KnowledgeCard[]> {
+  assertRuntime()
+  try {
+    return await invoke<KnowledgeCard[]>('list_knowledge_cards')
   } catch (error) {
     throw new Error(toMessage(error))
   }

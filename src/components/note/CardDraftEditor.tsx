@@ -11,6 +11,11 @@ interface CardDraftEditorProps {
 const inputClass =
   'w-full rounded-lg border border-line bg-canvas/60 px-3 py-2 text-body text-ink placeholder:text-muted/60'
 
+/** 与 Rust 侧清洗规则保持一致：核心要点 2-4 条，自测题 1-2 道 */
+const MIN_KEY_POINTS = 2
+const MAX_KEY_POINTS = 4
+const MAX_QUIZ = 2
+
 /** 单张知识卡草稿的编辑器：只接收 props，不发起任何请求 */
 export default function CardDraftEditor({
   draft,
@@ -29,7 +34,7 @@ export default function CardDraftEditor({
   }
 
   const addQuiz = () => {
-    if (draft.quiz.length >= 3) return
+    if (draft.quiz.length >= MAX_QUIZ) return
     onChange({ ...draft, quiz: [...draft.quiz, { q: '', a: '' }] })
   }
 
@@ -38,6 +43,24 @@ export default function CardDraftEditor({
       ...draft,
       quiz: draft.quiz.filter((_, itemIndex) => itemIndex !== position),
     })
+  }
+
+  /** 核心要点按条编辑：2-4 条，删到只剩 1 条时不再允许删除 */
+  const updateKeyPoint = (position: number, value: string) => {
+    onChange({
+      ...draft,
+      keyPoints: draft.keyPoints.map((item, itemIndex) => (itemIndex === position ? value : item)),
+    })
+  }
+
+  const addKeyPoint = () => {
+    if (draft.keyPoints.length >= MAX_KEY_POINTS) return
+    onChange({ ...draft, keyPoints: [...draft.keyPoints, ''] })
+  }
+
+  const removeKeyPoint = (position: number) => {
+    if (draft.keyPoints.length <= 1) return
+    onChange({ ...draft, keyPoints: draft.keyPoints.filter((_, itemIndex) => itemIndex !== position) })
   }
 
   /** 前置知识点用顿号 / 逗号分隔编辑，入库时由 Rust 按名称解析 */
@@ -81,17 +104,46 @@ export default function CardDraftEditor({
         </div>
 
         <div>
-          <label htmlFor={`card-summary-${index}`} className="field-label">
-            讲解
-          </label>
-          <textarea
-            id={`card-summary-${index}`}
-            value={draft.summary}
-            disabled={disabled}
-            rows={3}
-            onChange={(event) => onChange({ ...draft, summary: event.target.value })}
-            className={`mt-1.5 resize-y leading-7 ${inputClass}`}
-          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="field-label">核心要点（{MIN_KEY_POINTS}-{MAX_KEY_POINTS} 条）</span>
+            <button
+              type="button"
+              onClick={addKeyPoint}
+              disabled={disabled || draft.keyPoints.length >= MAX_KEY_POINTS}
+              className="text-hint text-muted transition-colors hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              添加一条
+            </button>
+          </div>
+          <ul className="mt-1.5 space-y-2">
+            {draft.keyPoints.map((point, position) => (
+              <li key={`${draft.name}-point-${position}`} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={point}
+                  disabled={disabled}
+                  placeholder={`第 ${position + 1} 条要点`}
+                  aria-label={`第 ${position + 1} 条核心要点`}
+                  onChange={(event) => updateKeyPoint(position, event.target.value)}
+                  className={inputClass}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeKeyPoint(position)}
+                  disabled={disabled || draft.keyPoints.length <= 1}
+                  aria-label={`删除第 ${position + 1} 条要点`}
+                  className="shrink-0 text-hint text-muted transition-colors hover:text-accent disabled:opacity-40"
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-hint text-muted">
+            {draft.keyPoints.length < MIN_KEY_POINTS
+              ? `建议至少写 ${MIN_KEY_POINTS} 条，才能覆盖一个完整知识点。`
+              : '每条一句话，入库后就是这张卡的主要内容。'}
+          </p>
         </div>
 
         <div>
@@ -131,7 +183,7 @@ export default function CardDraftEditor({
             <button
               type="button"
               onClick={addQuiz}
-              disabled={disabled || draft.quiz.length >= 3}
+              disabled={disabled || draft.quiz.length >= MAX_QUIZ}
               className="text-hint text-muted transition-colors hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
             >
               添加一题

@@ -6,6 +6,9 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+# 设置页里用户自己填写的 API Key（本地生成，绝不提交）
+config.json
+config.json.tmp
 
 # 本地数据库与图片（含 WAL 临时文件）
 *.db

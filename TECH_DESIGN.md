@@ -43,7 +43,7 @@
 
 ### 1.3 运行环境与数据位置
 
-- 数据库：`%APPDATA%\com.zhimai.desktop\zhimai.db`
+- 数据库：`D:\zhimai-data\zhimai.db`（首次启动自动从旧版 `%APPDATA%\com.zhimai.desktop\zhimai.db` 复制迁移）
 - 图片：`%APPDATA%\com.zhimai.desktop\images\<uuid>.jpg`
 - 配置：仅环境变量，不落盘明文 key
 - 环境变量（Rust 启动时读取，`dotenvy` 仅开发期从项目根 `.env` 加载）：

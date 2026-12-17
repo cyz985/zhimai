@@ -1,0 +1,83 @@
+import { invoke } from '@tauri-apps/api/core'
+import { isTauriRuntime } from './db'
+import type {
+  DiagnosisRecord,
+  ExplanationDraft,
+  MistakeContext,
+  ReviewOutcome,
+  ReviewPlan,
+  SaveDiagnosisRequest,
+} from './types'
+
+function toMessage(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return '未知错误'
+}
+
+function assertRuntime(): void {
+  if (!isTauriRuntime()) {
+    throw new Error('当前在浏览器中预览，讲解与复习需要在桌面应用内使用')
+  }
+}
+
+/** 讲解页上下文：错题、知识点、笔记原话与最近一次诊断 */
+export async function fetchMistakeContext(mistakeId: number): Promise<MistakeContext> {
+  assertRuntime()
+  try {
+    return await invoke<MistakeContext>('get_mistake_context', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** DeepSeek 生成错因讲解：只返回草稿，不写库 */
+export async function generateExplanation(mistakeId: number): Promise<ExplanationDraft> {
+  assertRuntime()
+  try {
+    return await invoke<ExplanationDraft>('ai_generate_explanation', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** DeepSeek 出 1-2 道自测题；复习日期由后端按遗忘曲线算好后一起返回 */
+export async function generateReviewPlan(mistakeId: number): Promise<ReviewPlan> {
+  assertRuntime()
+  try {
+    return await invoke<ReviewPlan>('ai_generate_review_plan', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 用户确认后把讲解、复习日期、自测题写进诊断表 */
+export async function saveDiagnosis(request: SaveDiagnosisRequest): Promise<DiagnosisRecord> {
+  assertRuntime()
+  try {
+    return await invoke<DiagnosisRecord>('save_diagnosis', { request })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 复习回写：一次调用同时更新掌握度、排期与诊断记录 */
+export async function submitReview(
+  mistakeId: number,
+  diagnosisId: number | null,
+  understandingScore: number,
+): Promise<ReviewOutcome> {
+  assertRuntime()
+  try {
+    return await invoke<ReviewOutcome>('submit_review', {
+      mistakeId,
+      diagnosisId,
+      understandingScore,
+    })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
