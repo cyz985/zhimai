@@ -178,11 +178,12 @@ fn create_point_from_mistake(
     let pitfall = format!("易错点：{}", draft.pitfall);
     connection.execute(
         "INSERT INTO knowledge_points \
-         (name, summary, memory_hint, quiz_json, source_quote, prerequisite_id, related_ids, \
+         (name, subject, summary, memory_hint, quiz_json, source_quote, prerequisite_id, related_ids, \
           mastery, mistakes_count, source, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, '[]', '', ?4, ?5, ?6, 0, ?7, ?8, ?8)",
+         VALUES (?1, ?2, ?3, ?4, '[]', '', ?5, ?6, ?7, 0, ?8, ?9, ?9)",
         params![
             draft.name,
+            draft.subject,
             draft.key_points.join("\n"),
             pitfall,
             draft.prerequisite_id,
@@ -317,6 +318,7 @@ mod tests {
     fn new_draft(prerequisite_id: Option<i64>) -> NewKnowledgePointDraft {
         NewKnowledgePointDraft {
             name: "AVL 旋转".to_string(),
+            subject: "生物".to_string(),
             key_points: vec!["旋转保持中序序列不变".to_string()],
             pitfall: "混淆左旋与右旋方向".to_string(),
             reason: "已有知识点没有覆盖平衡调整".to_string(),

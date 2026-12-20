@@ -261,7 +261,7 @@ export default function MistakeDiagnosePage() {
 
   if (contextState.status === 'loading') {
     return (
-      <PageShell title="讲解与复习" description="正在读取这道错题与知识点…" backTo={{ to: '/mistakes/new', label: '返回记录错题' }}>
+      <PageShell title="讲解与复习" description="正在读取这道错题与知识点…" backTo={{ to: '/mistakes/new', label: '返回记录错题' }} scene="mistake">
         <section className="card-surface p-6">
           <LoadingLines text="正在读取本地数据…" />
         </section>
@@ -271,7 +271,7 @@ export default function MistakeDiagnosePage() {
 
   if (contextState.status === 'error' || !context) {
     return (
-      <PageShell title="讲解与复习" backTo={{ to: '/mistakes/new', label: '返回记录错题' }}>
+      <PageShell title="讲解与复习" backTo={{ to: '/mistakes/new', label: '返回记录错题' }} scene="mistake">
         <section className="card-surface flex flex-col items-start gap-4 p-6">
           <p className="text-subtitle font-semibold text-ink">这道错题暂时打不开</p>
           <p className="text-body text-muted">
@@ -297,6 +297,7 @@ export default function MistakeDiagnosePage() {
       title="讲解与复习"
       description="错因定位 → 用你自己笔记里的话重讲 → 排下次复习与自测 → 评分回写掌握度。"
       backTo={{ to: '/mistakes/new', label: '返回记录错题' }}
+      scene="mistake"
       actions={
         <Link to="/" className="btn-ghost">
           查看知识图谱

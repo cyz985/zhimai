@@ -42,6 +42,7 @@ export interface MatchCandidate {
 /** 低置信度时生成的新知识点草稿；确认前所有文字与关系都可编辑 */
 export interface NewKnowledgePointDraft {
   name: string
+  subject: string
   keyPoints: string[]
   pitfall: string
   /** 为什么已有知识点均不适合挂载 */
@@ -133,6 +134,31 @@ export interface DiagnosisRecord {
   createdAt: string
 }
 
+export interface PrescriptionSymptom {
+  mistakeId: number
+  content: string
+  errorType: MistakeErrorType | null
+  createdAt: string
+}
+
+export interface MasteryHistoryPoint {
+  mastery: number
+  createdAt: string
+}
+
+export interface KnowledgePrescription {
+  pointId: number
+  name: string
+  subject: string
+  mastery: number
+  mistakesCount: number
+  nextReviewAt: string | null
+  memoryHint: string
+  symptoms: PrescriptionSymptom[]
+  latestDiagnosis: DiagnosisRecord | null
+  masteryHistory: MasteryHistoryPoint[]
+}
+
 /** 与 Rust 侧 db::diagnoses::MistakeContext 一一对应 */
 export interface MistakeContext {
   mistakeId: number
@@ -179,6 +205,7 @@ export interface ReviewOutcome {
 /** 与 Rust 侧 ai::structure::NoteCardDraft 一一对应：只生成草稿，不入库 */
 export interface NoteCardDraft {
   name: string
+  subject: string
   /** 核心要点 2-4 条 */
   keyPoints: string[]
   memoryHint: string
@@ -192,10 +219,13 @@ export interface NoteCardDraft {
 export interface KnowledgePointNode {
   id: number
   name: string
+  subject: string
   summary: string
   mastery: number
   mistakesCount: number
   prerequisiteId: number | null
+  relatedIds: number[]
+  nextReviewAt: string | null
 }
 
 /** 与 Rust 侧 db::knowledge::CreateCardsOutcome 一一对应 */

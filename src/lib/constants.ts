@@ -23,9 +23,9 @@ export const MASTERY_BAND_LABEL: Record<MasteryBand, string> = {
 
 /** 与 tailwind 里的 mastery-* 色板一一对应，节点与徽标颜色不会各写一套 */
 export const MASTERY_BAND_HEX: Record<MasteryBand, string> = {
-  weak: '#C0503F',
-  fair: '#C99A3E',
-  solid: '#4C8C5A',
+  weak: '#B9614F',
+  fair: '#C99A4E',
+  solid: '#3F6B52',
 }
 
 export const MASTERY_BAND_DOT: Record<MasteryBand, string> = {

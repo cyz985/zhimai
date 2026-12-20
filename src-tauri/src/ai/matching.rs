@@ -21,7 +21,7 @@ const MATCH_SYSTEM_PROMPT: &str =
     "你是「知脉」的错题知识点匹配助手。你只能根据用户给出的错题干和已有知识点列表作判断，\
 绝不自动写入或修改任何数据。你只输出一个 json 对象，结构为：\
 {\"candidates\":[{\"knowledgePointId\":1,\"confidence\":85,\"reason\":\"\"}],\
-\"newPoint\":{\"name\":\"\",\"keyPoints\":[\"\"],\"pitfall\":\"\",\"reason\":\"\",\
+\"newPoint\":{\"name\":\"\",\"subject\":\"生物\",\"keyPoints\":[\"\"],\"pitfall\":\"\",\"reason\":\"\",\
 \"prerequisiteId\":null,\"relatedIds\":[],\"relationReason\":\"\"}}。\
 规则：\
 1. candidates 按置信度从高到低排列，knowledgePointId 只能使用输入中真实存在的 id，confidence 是 0 到 100 的整数，\
@@ -29,7 +29,7 @@ reason 必须引用题干与知识点要点的具体重合或差异，不能只�
 2. 最高置信度 >=80 时只返回最有把握的 1 个候选，newPoint 为 null；\
 3. 最高置信度为 50 到 79 时返回 2 到 3 个候选供用户选择（已有知识点不足 2 个时可只返回 1 个），newPoint 为 null；\
 4. 最高置信度 <50 或没有合理候选时，返回 candidates 中已有的低分候选或空数组，并必须给出 newPoint；\
-5. newPoint.name 是能概括该题考查内容的新知识点名称，keyPoints 给出 1 到 4 条核心要点，\
+5. newPoint.name 是能概括该题考查内容的新知识点名称，subject 按题干填真实学科并优先沿用已有学科，无法判断时填生物，keyPoints 给出 1 到 4 条核心要点，\
 pitfall 写这道题暴露的易错点，reason 解释为什么已有知识点都不适合挂载；\
 6. 判断新知识点与已有知识点是否确有前置或相邻关系。确有关系时才填写真实存在的 prerequisiteId 或 relatedIds，\
 并在 relationReason 中说明具体关系和理由；确实无关时 prerequisiteId 必须为 null、relatedIds 必须为空数组、\
@@ -64,6 +64,7 @@ pub struct MatchCandidate {
 #[serde(rename_all = "camelCase")]
 pub struct NewKnowledgePointDraft {
     pub name: String,
+    pub subject: String,
     pub key_points: Vec<String>,
     pub pitfall: String,
     /// 为什么已有知识点不适合，必须由用户核对后才入库
@@ -105,6 +106,7 @@ struct RawCandidate {
 #[serde(default, rename_all = "camelCase")]
 struct RawNewPoint {
     name: String,
+    subject: String,
     key_points: Vec<String>,
     pitfall: String,
     reason: String,
@@ -138,6 +140,12 @@ impl NewKnowledgePointDraft {
         if name.is_empty() {
             return Err(AppError::InvalidInput("新知识点名称不能为空".to_string()));
         }
+        let subject = clamp(&self.subject, 20);
+        let subject = if subject.is_empty() {
+            "生物".to_string()
+        } else {
+            subject
+        };
 
         let mut key_points: Vec<String> = Vec::new();
         for point in &self.key_points {
@@ -186,6 +194,7 @@ impl NewKnowledgePointDraft {
 
         Ok(Self {
             name,
+            subject,
             key_points,
             pitfall,
             reason,
@@ -245,6 +254,7 @@ fn parse_new_point(
     })?;
     let requested = NewKnowledgePointDraft {
         name: raw.name,
+        subject: raw.subject,
         key_points: raw.key_points,
         pitfall: raw.pitfall,
         reason: raw.reason,
@@ -347,6 +357,7 @@ pub async fn match_mistake(
             json!({
                 "id": point.id,
                 "name": point.name,
+                "subject": point.subject,
                 "keyPoints": point.summary.lines().collect::<Vec<_>>(),
             })
         })
@@ -382,10 +393,13 @@ mod tests {
         KnowledgePointNode {
             id,
             name: name.to_string(),
+            subject: "生物".to_string(),
             summary: "核心要点".to_string(),
             mastery: 50,
             mistakes_count: 0,
             prerequisite_id: None,
+            related_ids: vec![],
+            next_review_at: None,
         }
     }
 

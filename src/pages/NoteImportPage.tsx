@@ -176,6 +176,7 @@ export default function NoteImportPage() {
       .map((card) => ({
         ...card,
         name: card.name.trim(),
+        subject: card.subject.trim() || '生物',
         keyPoints: card.keyPoints.map((point) => point.trim()).filter((point) => point.length > 0),
       }))
       .filter((card) => card.name.length > 0)

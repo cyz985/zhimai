@@ -1,79 +1,82 @@
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
+import KnowledgeForest from '../components/graph/KnowledgeForest'
+import PrescriptionPanel from '../components/graph/PrescriptionPanel'
 import { useKnowledgePoints } from '../features/graph/useKnowledgePoints'
 import { useDbHealth } from '../features/system/useDbHealth'
-import { MASTERY_BAND_HEX, MAX_KNOWLEDGE_POINTS, masteryBand } from '../lib/constants'
-import type { DbState, KnowledgePointNode } from '../lib/types'
+import { MASTERY_BAND_HEX, MASTERY_BAND_LABEL, MASTERY_THRESHOLDS, MAX_KNOWLEDGE_POINTS, masteryBand } from '../lib/constants'
+import type { MasteryBand } from '../lib/constants'
+import type { AsyncState, DbState, KnowledgePointNode } from '../lib/types'
 
-const VIEW_WIDTH = 840
-const VIEW_HEIGHT = 440
-/** 节点最多 30 个，超过 10 个字的名字在图里会互相压住，先截断 */
-const MAX_LABEL_CHARS = 10
+const REDUCE_MOTION_KEY = 'zhimai:reduce-motion'
+const LEGEND_BANDS: MasteryBand[] = ['weak', 'fair', 'solid']
+
+function readMotionPreference(): boolean {
+  try {
+    return window.localStorage.getItem(REDUCE_MOTION_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function LogoMark() {
   return (
-    <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
-      <rect width="34" height="34" rx="10" fill="#2F6A5E" />
-      <circle cx="12" cy="13" r="3" fill="#F7F6F3" />
-      <circle cx="23" cy="11" r="2.2" fill="#BFD8D1" />
-      <circle cx="17" cy="23" r="3.6" fill="#F7F6F3" />
-      <path d="M13.6 15.4 16.2 20M21.2 12.4 18.4 20.6" stroke="#F7F6F3" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
+    <span className="block h-[38px] w-[38px] shrink-0 overflow-hidden rounded-xl border border-moss/20 bg-paper shadow-sm">
+      <img src="/assets/brand-leaf-256.png" alt="" className="h-full w-full object-cover" />
+    </span>
   )
 }
 
-function EmptyGraph() {
+function EmptyForest() {
   return (
-    <svg width="248" height="170" viewBox="0 0 248 170" fill="none" aria-hidden="true">
-      <path d="M82 58 150 44M74 70 104 116M160 54 138 112" stroke="#DCD9D1" strokeWidth="1.5" strokeDasharray="4 5" />
-      <circle cx="74" cy="54" r="15" fill="#FFFFFF" stroke="#E3E1DB" />
-      <circle cx="74" cy="54" r="4" fill="#C99A3E" />
-      <circle cx="160" cy="42" r="11" fill="#FFFFFF" stroke="#E3E1DB" />
-      <circle cx="160" cy="42" r="3" fill="#C0503F" />
-      <circle cx="112" cy="126" r="19" fill="#FFFFFF" stroke="#E3E1DB" />
-      <circle cx="112" cy="126" r="5" fill="#4C8C5A" />
-      <circle cx="196" cy="112" r="6" fill="#FFFFFF" stroke="#E3E1DB" />
+    <svg width="260" height="180" viewBox="0 0 260 180" fill="none" aria-hidden="true">
+      <path d="M38 151Q130 137 222 151" stroke="#C7CEBC" strokeWidth="2" strokeLinecap="round" />
+      <path d="M127 143c4-31-3-56 4-86" stroke="#A68B68" strokeWidth="9" strokeLinecap="round" />
+      <path d="M130 111 99 83M130 91l28-26M130 70l-15-22" stroke="#A68B68" strokeWidth="4" strokeLinecap="round" />
+      <ellipse cx="96" cy="79" rx="23" ry="13" transform="rotate(35 96 79)" fill="#DDE6D2" />
+      <ellipse cx="160" cy="61" rx="23" ry="13" transform="rotate(-35 160 61)" fill="#E8DFC0" />
+      <ellipse cx="113" cy="43" rx="21" ry="12" transform="rotate(55 113 43)" fill="#E8CFC5" />
+      <path d="M61 148q4-13 8 0M186 146q4-15 8 0" stroke="#9EAE8E" strokeWidth="2" strokeLinecap="round" />
     </svg>
   )
 }
 
 function Legend() {
-  const items = [
-    { color: 'bg-mastery-red', label: '薄弱' },
-    { color: 'bg-mastery-yellow', label: '半懂' },
-    { color: 'bg-mastery-green', label: '掌握' },
-  ]
-
   return (
-    <div className="flex flex-wrap items-center gap-5 text-hint text-muted">
-      <span className="text-ink">节点颜色 = 掌握度</span>
-      {items.map((item) => (
-        <span key={item.label} className="inline-flex items-center gap-1.5">
-          <i className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
-          {item.label}
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-hint text-muted" aria-label="叶片掌握度图例">
+      <span className="font-medium text-ink">叶片颜色 + 数字 = 掌握度</span>
+      {LEGEND_BANDS.map((band) => (
+        <span key={band} className="inline-flex items-center gap-1.5">
+          <i className="h-3 w-4 -rotate-12 rounded-[70%_30%_70%_30%]" style={{ backgroundColor: MASTERY_BAND_HEX[band] }} />
+          {MASTERY_BAND_LABEL[band]}
         </span>
       ))}
       <span className="inline-flex items-center gap-1.5">
-        <i className="h-3.5 w-3.5 rounded-full border border-line" />
-        节点大小 = 错题数
+        <i className="h-4 w-5 rounded-[50%] border border-dashed border-mastery-red" />
+        虚线光环 = 需要优先复习
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <i className="h-0 w-5 border-t border-forest" />
+        实线 = 前置关系
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <i className="h-0 w-5 border-t border-dashed border-moss" />
+        虚线 = 已确认关联
       </span>
     </div>
   )
 }
 
 function DbStatus({ state }: { state: DbState }) {
-  if (state.status === 'checking') {
-    return <span className="text-hint text-muted">正在检查本地数据库…</span>
-  }
-
+  if (state.status === 'checking') return <span className="text-hint text-muted">正在检查本地数据库…</span>
   if (state.status === 'ready') {
     return (
       <span className="inline-flex items-center gap-2 text-hint text-muted" title={state.health.path}>
         <i className="h-2 w-2 rounded-full bg-mastery-green" />
-        本地数据库已连接 · zhimai.db · {state.health.tables.length} 张表 · 知识点 {state.health.knowledgeCount} 个
+        本地数据库已连接 · {state.health.tables.length} 张表 · 知识点 {state.health.knowledgeCount} 个
       </span>
     )
   }
-
   return (
     <span className="inline-flex items-center gap-2 text-hint text-accent" title={state.message}>
       <i className="h-2 w-2 rounded-full bg-accent" />
@@ -82,111 +85,85 @@ function DbStatus({ state }: { state: DbState }) {
   )
 }
 
-/** 掌握度 → 颜色：档位与色值只在 lib/constants.ts 定义 */
-function masteryColor(mastery: number): string {
-  return MASTERY_BAND_HEX[masteryBand(mastery)]
-}
-
-function shortenName(name: string): string {
-  return name.length > MAX_LABEL_CHARS ? `${name.slice(0, MAX_LABEL_CHARS)}…` : name
-}
-
-interface PlacedNode {
-  node: KnowledgePointNode
-  x: number
-  y: number
-  radius: number
-}
-
-/**
- * 环形布局：知识点数量有 30 个上限，环形排布足够稳，
- * 也不引入力导向库（项目不允许新增动画/图形依赖）。
- */
-function placeNodes(points: KnowledgePointNode[]): PlacedNode[] {
-  const total = points.length
-  const centerX = VIEW_WIDTH / 2
-  const centerY = VIEW_HEIGHT / 2
-  const ringRadius = Math.min(300, 96 + total * 9)
-  const step = total > 0 ? (Math.PI * 2) / total : 0
-
-  return points.map((node, index) => {
-    // 从正上方开始排，视觉上更稳；只有一个节点时直接落在圆心
-    const angle = -Math.PI / 2 + step * index
-    return {
-      node,
-      x: total === 1 ? centerX : centerX + Math.cos(angle) * ringRadius,
-      y: total === 1 ? centerY : centerY + Math.sin(angle) * ringRadius,
-      radius: 20 + Math.min(node.mistakesCount, 4) * 2.5,
-    }
-  })
-}
-
-function KnowledgeGraph({ points }: { points: KnowledgePointNode[] }) {
-  const placed = placeNodes(points)
-  const positions = new Map(placed.map((item) => [item.node.id, item]))
-
+/** 统计卡图标 = 树上知识点的那朵奶白小花，花芯用各卡语义色区分，和知识森林同一套视觉语言。 */
+function StatsBloom({ gradientId }: { gradientId: string }) {
   return (
-    <svg
-      viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-      className="h-full w-full"
-      role="img"
-      aria-label={`知识图谱，共 ${points.length} 个知识点`}
-    >
-      {placed.map((item) => {
-        const prerequisiteId = item.node.prerequisiteId
-        if (prerequisiteId === null) return null
-        const parent = positions.get(prerequisiteId)
-        if (!parent) return null
-        return (
-          <line
-            key={`edge-${item.node.id}`}
-            x1={parent.x}
-            y1={parent.y}
-            x2={item.x}
-            y2={item.y}
-            stroke="#DCD9D1"
-            strokeWidth={1.4}
-            strokeDasharray="4 5"
-          />
-        )
-      })}
-
-      {placed.map((item) => (
-        <g key={item.node.id}>
-          <title>{`${item.node.name}｜掌握度 ${item.node.mastery}｜错题 ${item.node.mistakesCount} 道`}</title>
-          <circle cx={item.x} cy={item.y} r={item.radius} fill={masteryColor(item.node.mastery)} opacity={0.14} />
-          <circle
-            cx={item.x}
-            cy={item.y}
-            r={item.radius}
-            fill="none"
-            stroke={masteryColor(item.node.mastery)}
-            strokeWidth={1.8}
-          />
-          {/* 圈内数字是颜色的冗余信息：不靠颜色也能读出掌握度 */}
-          <text x={item.x} y={item.y + 4} textAnchor="middle" fontSize={12} fontWeight={600} fill="#1F2422">
-            {item.node.mastery}
-          </text>
-          <text x={item.x} y={item.y + item.radius + 16} textAnchor="middle" fontSize={11} fill="#6B736F">
-            {shortenName(item.node.name)}
-          </text>
-        </g>
-      ))}
+    <svg viewBox="0 0 48 52" className="h-9 w-9" fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id={gradientId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.5" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {/* 柔和光晕，用各卡的语义色 */}
+      <circle cx="24" cy="26" r="22" fill={`url(#${gradientId})`} />
+      {/* 五瓣奶白小花 */}
+      <g fill="#FFFDF5" fillOpacity="0.97">
+        <circle cx="24" cy="14" r="7.2" />
+        <circle cx="34.4" cy="21.8" r="7.2" />
+        <circle cx="30.5" cy="33.8" r="7.2" />
+        <circle cx="17.5" cy="33.8" r="7.2" />
+        <circle cx="13.6" cy="21.8" r="7.2" />
+      </g>
+      {/* 花芯用各卡语义色（绿 / 陶土红 / 琥珀黄），外圈同色淡晕让区分更清晰 */}
+      <circle cx="24" cy="26" r="9" fill="currentColor" fillOpacity="0.22" />
+      <circle cx="24" cy="26" r="6.4" fill="currentColor" />
+      <circle cx="21.8" cy="23.8" r="2" fill="#FFFFFF" fillOpacity="0.92" />
     </svg>
   )
 }
 
-function GraphPanel() {
-  const { state, reload } = useKnowledgePoints()
+function StatsCards({ state }: { state: AsyncState<KnowledgePointNode[]> }) {
+  const points = state.status === 'success' ? state.data : []
+  const today = new Date()
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const dueCount = points.filter((point) => point.nextReviewAt !== null && point.nextReviewAt.slice(0, 10) <= todayText).length
+  const weakCount = points.filter((point) => masteryBand(point.mastery) === 'weak').length
+  const ready = state.status === 'success'
+  const cards = [
+    { label: '知识点总数', value: ready ? points.length : null, note: `上限 ${MAX_KNOWLEDGE_POINTS} 个`, tone: 'text-forest', badge: 'bg-mist/80', gradientId: 'stats-total-leaf' },
+    { label: '薄弱点数', value: ready ? weakCount : null, note: `掌握度低于 ${MASTERY_THRESHOLDS.weak}`, tone: 'text-clay', badge: 'bg-clay/10', gradientId: 'stats-weak-leaf' },
+    { label: '待复习数', value: ready ? dueCount : null, note: '今天及以前到期', tone: 'text-amber-soft', badge: 'bg-amber-soft/10', gradientId: 'stats-due-leaf' },
+  ]
 
+  return (
+    <section className="grid gap-3 sm:grid-cols-3" aria-label="知识点统计" aria-busy={state.status === 'loading'}>
+      {cards.map((card) => (
+        <article key={card.label} className="card-surface stats-card flex items-center justify-between gap-3 px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="text-body font-medium text-muted">{card.label}</h2>
+            <p className="mt-0.5 text-hint text-muted">{card.note}</p>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <span className={`stats-leaf-badge ${card.tone} ${card.badge}`}>
+              <StatsBloom gradientId={card.gradientId} />
+            </span>
+            <p className={`text-[32px] font-semibold leading-none tracking-tight ${card.tone}`} aria-label={card.value === null ? `${card.label}暂不可用` : `${card.label}${card.value}`}>
+              {card.value ?? '—'}
+            </p>
+          </div>
+        </article>
+      ))}
+    </section>
+  )
+}
+
+interface GraphPanelProps {
+  state: AsyncState<KnowledgePointNode[]>
+  selectedId: number | null
+  onSelect: (point: KnowledgePointNode) => void
+  onRetry: () => void
+}
+
+function GraphPanel({ state, selectedId, onSelect, onRetry }: GraphPanelProps) {
   if (state.status === 'loading' || state.status === 'idle') {
     return (
-      <section className="card-surface flex min-h-[360px] flex-1 items-center justify-center">
+      <section className="card-surface flex min-h-[510px] items-center justify-center">
         <div className="w-64 space-y-3" role="status" aria-live="polite">
           <div className="h-4 w-3/5 animate-pulse rounded bg-line" />
           <div className="h-4 w-4/5 animate-pulse rounded bg-line" />
           <div className="h-4 w-2/5 animate-pulse rounded bg-line" />
-          <p className="pt-2 text-center text-hint text-muted">正在读取本地知识点…</p>
+          <p className="pt-2 text-center text-hint text-muted">正在唤醒知识森林…</p>
         </div>
       </section>
     )
@@ -194,40 +171,26 @@ function GraphPanel() {
 
   if (state.status === 'error') {
     return (
-      <section className="card-surface flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        <p className="text-subtitle font-semibold text-ink">知识点读取失败</p>
+      <section className="card-surface flex min-h-[510px] flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className="text-subtitle font-semibold text-ink">知识森林读取失败</p>
         <p className="max-w-[460px] text-body text-muted">{state.message}</p>
-        <button type="button" className="btn-ghost" onClick={reload}>
-          重试
-        </button>
+        <button type="button" className="btn-primary" onClick={onRetry}>重试读取</button>
       </section>
     )
   }
 
   if (state.data.length === 0) {
     return (
-      <section className="card-surface relative flex min-h-[360px] flex-1 items-center justify-center overflow-hidden">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            backgroundImage: 'radial-gradient(#E3E1DB 1px, transparent 1px)',
-            backgroundSize: '22px 22px',
-            opacity: 0.55,
-          }}
-        />
-        <div className="relative flex flex-col items-center text-center">
-          <EmptyGraph />
-          <h2 className="mt-6 text-subtitle font-semibold">知识图谱还是一片空白</h2>
-          <p className="mt-2 max-w-[420px] text-body text-muted">
-            拍下第一页笔记，知识点会在这里长出来；做题出错后把错题挂上来，节点会跟着掌握度变色。
+      <section className="forest-stage flex min-h-[510px] items-center justify-center px-6">
+        <div className="relative z-[1] flex flex-col items-center text-center">
+          <EmptyForest />
+          <h2 className="mt-5 text-subtitle font-semibold">知识森林还在等待第一颗种子</h2>
+          <p className="mt-2 max-w-[460px] text-body text-muted">
+            拍下第一页笔记，知识点会长成叶片；做题出错后把错题挂上来，叶片会随真实掌握度变化。
           </p>
-          <div className="mt-6 flex items-center gap-3">
-            <Link to="/notes/import" className="btn-primary">
-              从一页笔记开始
-            </Link>
-            <Link to="/mistakes/new" className="btn-ghost">
-              先记一道错题
-            </Link>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link to="/notes/import" className="btn-primary">从一页笔记开始</Link>
+            <Link to="/mistakes/new" className="btn-ghost">先记一道错题</Link>
           </div>
         </div>
       </section>
@@ -235,31 +198,25 @@ function GraphPanel() {
   }
 
   return (
-    <section className="card-surface relative flex min-h-[420px] flex-1 flex-col overflow-hidden">
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{
-          backgroundImage: 'radial-gradient(#E3E1DB 1px, transparent 1px)',
-          backgroundSize: '22px 22px',
-          opacity: 0.45,
-        }}
-      />
-      <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-3.5">
+    <section className="card-surface overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-moss/20 bg-paper/55 px-5 py-3.5">
         <div>
-          <h2 className="text-subtitle font-semibold">知识图谱</h2>
-          <p className="mt-0.5 text-hint text-muted">圈内数字是掌握度，圈越大错题越多</p>
+          <h2 className="text-subtitle font-semibold">知识森林</h2>
+          <p className="mt-0.5 text-hint text-muted">一棵树是一门学科，点击叶片查看处方；三棵树同屏，更多学科可横向查看。</p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-hint text-muted">
-            {state.data.length} / {MAX_KNOWLEDGE_POINTS} 个知识点
-          </span>
-          <Link to="/notes/import" className="btn-ghost">
-            继续导入
-          </Link>
+          <span className="text-hint text-muted" role="status">{state.data.length} / {MAX_KNOWLEDGE_POINTS} 个知识点已载入</span>
+          <Link to="/notes/import" className="btn-ghost">继续导入</Link>
         </div>
       </div>
-      <div className="relative flex-1 px-6 py-4">
-        <KnowledgeGraph points={state.data} />
+      <div className="forest-stage min-h-[510px]">
+        <div className="forest-motes" aria-hidden="true">
+          {[1, 2, 3, 4, 5].map((mote) => <i key={mote} className={`forest-mote forest-mote-${mote}`} />)}
+        </div>
+        <KnowledgeForest points={state.data} selectedId={selectedId} onSelect={onSelect} />
+      </div>
+      <div className="border-t border-moss/20 bg-paper/55 px-5 py-3">
+        <Legend />
       </div>
     </section>
   )
@@ -267,43 +224,56 @@ function GraphPanel() {
 
 export default function GraphPage() {
   const dbState = useDbHealth()
+  const { state, reload } = useKnowledgePoints()
+  const [selectedPoint, setSelectedPoint] = useState<KnowledgePointNode | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(readMotionPreference)
+  const closePrescription = useCallback(() => setSelectedPoint(null), [])
+
+  const toggleMotion = () => {
+    setReducedMotion((previous) => {
+      const next = !previous
+      try {
+        window.localStorage.setItem(REDUCE_MOTION_KEY, String(next))
+      } catch {
+        // 存储不可用时，开关仍在当前页面生效。
+      }
+      return next
+    })
+  }
 
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="border-b border-line bg-canvas">
-        <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-center justify-between gap-4 px-10 py-5">
+    <div className={`page-scene page-scene-graph min-h-full ${reducedMotion ? 'motion-reduced' : ''}`}>
+      <header className="border-b border-moss/20 bg-paper/70">
+        <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-4 px-6 py-5 lg:px-10">
           <div className="flex items-center gap-3">
             <LogoMark />
             <div>
-              <p className="text-subtitle font-semibold tracking-tight">知脉</p>
-              <p className="text-hint text-muted">把笔记变成知识卡，让薄弱点自己浮出来</p>
+              <p className="text-subtitle font-semibold tracking-tight">知脉 · 知识森林</p>
+              <p className="text-hint text-muted">让每一门学科长成一棵树，让薄弱点清晰可见</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <Link to="/cards" className="btn-ghost">
-              知识卡
-            </Link>
-            <Link to="/notes/import" className="btn-primary">
-              导入笔记
-            </Link>
-            <Link to="/mistakes/new" className="btn-ghost">
-              记录错题
-            </Link>
-            <Link to="/settings" className="btn-ghost">
-              设置
-            </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to="/cards" className="btn-ghost">知识卡</Link>
+            <Link to="/notes/import" className="btn-primary">导入笔记</Link>
+            <Link to="/mistakes/new" className="btn-ghost">记录错题</Link>
+            <Link to="/settings" className="btn-ghost">设置</Link>
+            <button type="button" className="btn-ghost" aria-pressed={reducedMotion} onClick={toggleMotion}>
+              {reducedMotion ? '已减少动效' : '减少动效'}
+            </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-4 px-10 py-8">
-        <GraphPanel />
-
+      <main className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-6 py-6 lg:px-10">
+        <StatsCards state={state} />
+        <GraphPanel state={state} selectedId={selectedPoint?.id ?? null} onSelect={setSelectedPoint} onRetry={reload} />
         <footer className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <Legend />
+          <p className="text-hint text-muted">叶片和连线均来自本地真实数据，不会自动补齐学科或关联。</p>
           <DbStatus state={dbState} />
         </footer>
       </main>
+
+      <PrescriptionPanel point={selectedPoint} onClose={closePrescription} />
     </div>
   )
 }

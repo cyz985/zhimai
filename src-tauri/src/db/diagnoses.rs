@@ -210,6 +210,141 @@ fn read_diagnosis_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiagnosisReco
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrescriptionSymptom {
+    pub mistake_id: i64,
+    pub content: String,
+    pub error_type: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MasteryHistoryPoint {
+    pub mastery: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgePrescription {
+    pub point_id: i64,
+    pub name: String,
+    pub subject: String,
+    pub mastery: i64,
+    pub mistakes_count: i64,
+    pub next_review_at: Option<String>,
+    pub memory_hint: String,
+    pub symptoms: Vec<PrescriptionSymptom>,
+    pub latest_diagnosis: Option<DiagnosisRecord>,
+    pub mastery_history: Vec<MasteryHistoryPoint>,
+}
+
+/// 叶片处方单：只拼装既有知识点、错题与诊断记录，不生成新的诊断结论。
+pub fn load_prescription(
+    connection: &Connection,
+    point_id: i64,
+) -> Result<KnowledgePrescription, AppError> {
+    let point = connection
+        .query_row(
+            "SELECT id, name, subject, mastery, mistakes_count, next_review_at, memory_hint, created_at \
+             FROM knowledge_points WHERE id = ?1",
+            [point_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| AppError::Application(format!("知识点 {point_id} 不存在，请刷新森林")))?;
+    let (id, name, subject, mastery, mistakes_count, next_review_at, memory_hint, point_created_at) =
+        point;
+
+    let mut symptom_statement = connection.prepare(
+        "SELECT id, content, error_type, created_at FROM mistakes \
+         WHERE knowledge_point_id = ?1 ORDER BY id DESC LIMIT 3",
+    )?;
+    let symptom_rows = symptom_statement.query_map([point_id], |row| {
+        Ok(PrescriptionSymptom {
+            mistake_id: row.get(0)?,
+            content: row.get(1)?,
+            error_type: row.get(2)?,
+            created_at: row.get(3)?,
+        })
+    })?;
+    let mut symptoms = Vec::new();
+    for row in symptom_rows {
+        symptoms.push(row?);
+    }
+
+    let latest_diagnosis = connection
+        .query_row(
+            &format!(
+                "SELECT {DIAGNOSIS_COLUMNS} FROM diagnoses \
+                 WHERE mistake_id IN (SELECT id FROM mistakes WHERE knowledge_point_id = ?1) \
+                 ORDER BY id DESC LIMIT 1"
+            ),
+            [point_id],
+            read_diagnosis_row,
+        )
+        .optional()?;
+
+    let mut history_statement = connection.prepare(
+        "SELECT d.mastery_before, d.mastery_after, d.created_at FROM diagnoses d \
+         JOIN mistakes m ON m.id = d.mistake_id \
+         WHERE m.knowledge_point_id = ?1 ORDER BY d.id ASC",
+    )?;
+    let history_rows = history_statement.query_map([point_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut mastery_history = Vec::new();
+    for row in history_rows {
+        let (before, after, created_at) = row?;
+        if mastery_history.is_empty() {
+            mastery_history.push(MasteryHistoryPoint {
+                mastery: before,
+                created_at: point_created_at.clone(),
+            });
+        }
+        mastery_history.push(MasteryHistoryPoint {
+            mastery: after,
+            created_at,
+        });
+    }
+    if mastery_history.is_empty() {
+        mastery_history.push(MasteryHistoryPoint {
+            mastery,
+            created_at: point_created_at,
+        });
+    }
+
+    Ok(KnowledgePrescription {
+        point_id: id,
+        name,
+        subject,
+        mastery,
+        mistakes_count,
+        next_review_at,
+        memory_hint,
+        symptoms,
+        latest_diagnosis,
+        mastery_history,
+    })
+}
+
 /// 保存讲解与复习计划：一条诊断记录承载错题 ID、讲解、复习日期、自测题与时间
 pub fn save_diagnosis(
     connection: &mut Connection,

@@ -30,16 +30,17 @@ const MAX_NOTE_CHARS: usize = 8000;
 /// 改提示词只改这里，不散落到调用处，方便后续对比不同版本效果。
 const SYSTEM_PROMPT: &str =
     "你是「知脉」的课程笔记整理助手。你把学生的一页笔记整理成 1-3 张知识卡。\
-你只输出 json 对象，形如 {\"cards\":[{\"name\":\"\",\"keyPoints\":[\"\"],\"memoryHint\":\"\",\
+你只输出 json 对象，形如 {\"cards\":[{\"name\":\"\",\"subject\":\"生物\",\"keyPoints\":[\"\"],\"memoryHint\":\"\",\
 \"quiz\":[{\"q\":\"\",\"a\":\"\"}],\"sourceQuote\":\"\",\"prerequisites\":[\"\"]}]}。\
 要求：\
 1. name 是知识点名称，不超过 20 字，必须能在笔记里找到依据；\
-2. keyPoints 是 2-4 条核心要点，每条一句话，按笔记原有顺序排列，不编造笔记里没有的结论；\
-3. memoryHint 给一句好记的话或类比，没有把握就留空；\
-4. quiz 出 1-2 道能直接用笔记内容回答的自测题，问题和答案都必须基于笔记；\
-5. sourceQuote 摘录笔记中对应的原句，最多 60 字；\
-6. prerequisites 只填笔记中或常识里明确存在的前置知识点名称，没有就给空数组；\
-7. 笔记信息不足以支撑一张卡时返回 {\"cards\":[]}，不要凑数，也不要编造；\
+2. subject 是知识点所属学科，依据笔记内容填写生物、数学、物理等真实学科，无法判断时填生物；\
+3. keyPoints 是 2-4 条核心要点，每条一句话，按笔记原有顺序排列，不编造笔记里没有的结论；\
+4. memoryHint 给一句好记的话或类比，没有把握就留空；\
+5. quiz 出 1-2 道能直接用笔记内容回答的自测题，问题和答案都必须基于笔记；\
+6. sourceQuote 摘录笔记中对应的原句，最多 60 字；\
+7. prerequisites 只填笔记中或常识里明确存在的前置知识点名称，没有就给空数组；\
+8. 笔记信息不足以支撑一张卡时返回 {\"cards\":[]}，不要凑数，也不要编造；\
 不要输出 json 以外的任何文字，不要输出代码块标记。";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +54,8 @@ pub struct QuizItem {
 #[serde(rename_all = "camelCase")]
 pub struct NoteCardDraft {
     pub name: String,
+    /// 仅用于知识森林分树；仍存放在 knowledge_points 表
+    pub subject: String,
     /// 核心要点 2-4 条：入库时按行拼接进 knowledge_points.summary
     pub key_points: Vec<String>,
     pub memory_hint: String,
@@ -72,6 +75,7 @@ struct RawResponse {
 #[serde(default, rename_all = "camelCase")]
 struct RawCard {
     name: String,
+    subject: String,
     key_points: Vec<String>,
     memory_hint: String,
     quiz: Vec<QuizItem>,
@@ -148,6 +152,14 @@ fn normalize_card(raw: RawCard) -> Option<NoteCardDraft> {
 
     Some(NoteCardDraft {
         name,
+        subject: {
+            let subject = clamp(&raw.subject, 20);
+            if subject.is_empty() {
+                "生物".to_string()
+            } else {
+                subject
+            }
+        },
         key_points,
         memory_hint: clamp(&raw.memory_hint, MAX_TEXT_CHARS),
         quiz,

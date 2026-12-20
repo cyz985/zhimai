@@ -89,18 +89,41 @@ export default function CardDraftEditor({
       </header>
 
       <div className="mt-3 space-y-3">
-        <div>
-          <label htmlFor={`card-name-${index}`} className="field-label">
-            知识点名称
-          </label>
-          <input
-            id={`card-name-${index}`}
-            type="text"
-            value={draft.name}
-            disabled={disabled}
-            onChange={(event) => onChange({ ...draft, name: event.target.value })}
-            className={`mt-1.5 ${inputClass}`}
-          />
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+          <div>
+            <label htmlFor={`card-name-${index}`} className="field-label">
+              知识点名称
+            </label>
+            <input
+              id={`card-name-${index}`}
+              type="text"
+              value={draft.name}
+              disabled={disabled}
+              onChange={(event) => onChange({ ...draft, name: event.target.value })}
+              className={`mt-1.5 ${inputClass}`}
+            />
+          </div>
+          <div>
+            <label htmlFor={`card-subject-${index}`} className="field-label">
+              学科
+            </label>
+            <input
+              id={`card-subject-${index}`}
+              type="text"
+              list="card-subject-options"
+              value={draft.subject}
+              maxLength={20}
+              disabled={disabled}
+              placeholder="生物"
+              onChange={(event) => onChange({ ...draft, subject: event.target.value })}
+              className={`mt-1.5 ${inputClass}`}
+            />
+            <datalist id="card-subject-options">
+              <option value="生物" />
+              <option value="数学" />
+              <option value="物理" />
+            </datalist>
+          </div>
         </div>
 
         <div>

@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import CoverOverlay from './components/cover/CoverOverlay'
 import { isTauriRuntime } from './lib/db'
 import { fetchApiKeyStatus } from './lib/settings'
 import CardListPage from './pages/CardListPage'
@@ -8,6 +9,17 @@ import MistakeDiagnosePage from './pages/MistakeDiagnosePage'
 import MistakeNewPage from './pages/MistakeNewPage'
 import NoteImportPage from './pages/NoteImportPage'
 import SettingsPage from './pages/SettingsPage'
+
+const COVER_KEY = 'zhimai:cover-played'
+
+/** 只有第一次启动才播放开场；存储不可用时直接进主界面，不拿封面挡路 */
+function shouldPlayCover(): boolean {
+  try {
+    return window.localStorage.getItem(COVER_KEY) !== 'true'
+  } catch {
+    return false
+  }
+}
 
 /**
  * 首次启动引导：本机没有任何可用 Key 时（刚装好安装包的同学），
@@ -40,6 +52,18 @@ function FirstRunKeyGuide() {
 }
 
 export default function App() {
+  const [coverVisible, setCoverVisible] = useState(shouldPlayCover)
+
+  // 播完或被跳过都记为已播放，下次启动直接进图谱
+  const dismissCover = useCallback(() => {
+    try {
+      window.localStorage.setItem(COVER_KEY, 'true')
+    } catch {
+      // 存储被禁用时本次仍正常进入主界面，只是下次会再播一次
+    }
+    setCoverVisible(false)
+  }, [])
+
   return (
     <>
       <FirstRunKeyGuide />
@@ -52,6 +76,7 @@ export default function App() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {coverVisible ? <CoverOverlay onDone={dismissCover} /> : null}
     </>
   )
 }

@@ -44,6 +44,7 @@ pub fn run() {
             commands::mistakes::confirm_mistake,
             commands::mistakes::list_mistakes,
             commands::diagnoses::get_mistake_context,
+            commands::diagnoses::get_knowledge_prescription,
             commands::diagnoses::ai_generate_explanation,
             commands::diagnoses::ai_generate_review_plan,
             commands::diagnoses::save_diagnosis,

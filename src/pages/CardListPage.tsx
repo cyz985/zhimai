@@ -87,6 +87,7 @@ export default function CardListPage() {
       title="知识卡"
       description="每张卡都是一页笔记沉淀下来的知识点：核心要点、记忆提示与自测题都在这里。"
       backTo={{ to: '/', label: '返回知识图谱' }}
+      scene="none"
       actions={
         <>
           {state.status === 'success' ? (

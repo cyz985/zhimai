@@ -1,3 +1,67 @@
+/* 志莽行书随包本地打包；只取标题与副标题实际用字的分片，断网也不会退回宋体 */
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-118.woff2') format('woff2');
+  unicode-range: U+77e5, U+8fdb;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-109.woff2') format('woff2');
+  unicode-range: U+8109;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-112.woff2') format('woff2');
+  unicode-range: U+68ee;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-114.woff2') format('woff2');
+  unicode-range: U+7565;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-115.woff2') format('woff2');
+  unicode-range: U+6797;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-116.woff2') format('woff2');
+  unicode-range: U+8d70, U+8bc6, U+9886, U+7edc;
+}
+
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/zhi-mang-xing-119.woff2') format('woff2');
+  unicode-range: U+ff0c;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -20,7 +84,10 @@
 
 @layer components {
   .card-surface {
-    @apply rounded-card border border-line bg-paper shadow-card;
+    @apply rounded-card;
+    border: 1px solid rgba(120, 145, 105, 0.16);
+    background: linear-gradient(160deg, rgba(255, 253, 247, 0.95), rgba(246, 250, 240, 0.9));
+    box-shadow: 0 6px 22px rgba(70, 88, 58, 0.07), 0 1px 4px rgba(70, 88, 58, 0.04);
   }
 
   .btn-primary {
@@ -37,5 +104,909 @@
 
   .field-hint {
     @apply text-hint text-muted;
+  }
+}
+
+/* ===== 正文主题背景：只在页面根部铺一层浅水彩底，所有内页共用同一套宣纸卡片 ===== */
+.page-scene {
+  background-position: center top;
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+.page-scene-graph {
+  background-image: url('/assets/图谱背景.webp');
+  background-color: #faf9f4;
+}
+
+.page-scene-mistake {
+  background-image: url('/assets/错题背景.webp');
+  background-color: #faf7f0;
+}
+
+/* 错题页框框统一到暖米木色纸系，和桌角纸页背景同一色温，不再用偏绿的边框 */
+.page-scene-mistake > header {
+  border-bottom-color: rgba(163, 138, 96, 0.18);
+  background-color: rgba(253, 251, 244, 0.6);
+}
+
+.page-scene-mistake .card-surface {
+  border-color: rgba(163, 138, 96, 0.16);
+  background: linear-gradient(160deg, rgba(255, 253, 247, 0.94), rgba(250, 245, 234, 0.88));
+  box-shadow: 0 6px 22px rgba(120, 100, 70, 0.07), 0 1px 4px rgba(120, 100, 70, 0.04);
+}
+
+/* 错题页里所有中性边框/虚线框从绿改为暖纸色 */
+.page-scene-mistake .border-line {
+  border-color: rgba(163, 138, 96, 0.22);
+}
+
+.page-scene-mistake .border-dashed {
+  border-color: rgba(163, 138, 96, 0.32);
+}
+
+/* 分区底色：浅书写纸色，与宣纸卡片同色系 */
+.page-scene-mistake .card-surface .bg-canvas\/60,
+.page-scene-mistake .card-surface .bg-canvas\/50 {
+  background-color: rgba(250, 246, 236, 0.7);
+}
+
+.page-scene-mistake .card-surface .bg-white {
+  background-color: rgba(255, 253, 247, 0.92);
+}
+
+.page-scene-mistake .card-surface .bg-primary-soft {
+  background-color: rgba(236, 232, 214, 0.6);
+}
+
+/* 输入/文本域边框与书写纸色统一 */
+.page-scene-mistake textarea,
+.page-scene-mistake input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.page-scene-mistake select {
+  border-color: rgba(163, 138, 96, 0.22);
+  background-color: rgba(255, 253, 247, 0.7);
+}
+
+/* 题干书写区横线改成淡墨棕色，贴合纸页纹理 */
+.page-scene-mistake .mistake-question-editor {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 27px,
+    rgba(163, 138, 96, 0.1) 27px,
+    rgba(163, 138, 96, 0.1) 28px
+  );
+}
+
+.page-scene-mistake .btn-ghost {
+  border-color: rgba(163, 138, 96, 0.24);
+  background-color: rgba(255, 253, 247, 0.7);
+}
+
+/* 内页头部统一半透明宣纸，和底纹连成一片，不再是一整条实心白 */
+.page-scene > header {
+  border-bottom-color: rgba(120, 145, 105, 0.16);
+  background-color: rgba(255, 252, 244, 0.66);
+}
+
+/* 卡片内部的浅色分区（textarea / 识别结果 / 候选项）比外层卡片略淡一档，同色系不跳脱 */
+.card-surface .bg-canvas\/60,
+.card-surface .bg-canvas\/50 {
+  background-color: rgba(242, 246, 236, 0.66);
+}
+
+.card-surface .bg-white {
+  background-color: rgba(255, 253, 247, 0.9);
+}
+
+/* 记忆提示这类淡色块统一到雾绿，和宣纸卡片同一色系，不再跳出青色实底 */
+.card-surface .bg-primary-soft {
+  background-color: rgba(226, 236, 220, 0.55);
+}
+
+.card-surface .border-line {
+  border-color: rgba(120, 145, 105, 0.2);
+}
+
+.card-surface .border-dashed {
+  border-color: rgba(124, 154, 110, 0.38);
+}
+
+/* 错题干输入区保留淡横线书写感，与纸页底纹呼应；不贴任何位图 */
+.mistake-question-editor {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 27px,
+    rgba(124, 154, 110, 0.075) 27px,
+    rgba(124, 154, 110, 0.075) 28px
+  );
+  background-position: 0 14px;
+  background-attachment: local;
+}
+
+.stats-card {
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.stats-leaf-badge {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 54% 46% 58% 42%;
+  box-shadow: inset 0 0 12px rgba(255, 252, 244, 0.48);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .stats-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 32px rgba(70, 88, 58, 0.12), 0 3px 8px rgba(70, 88, 58, 0.06);
+  }
+}
+
+.forest-stage {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(242, 246, 236, 0.24);
+  background-image:
+    radial-gradient(ellipse at 50% 105%, rgba(124, 154, 110, 0.16) 0%, rgba(124, 154, 110, 0) 62%),
+    radial-gradient(ellipse at 18% 0%, rgba(255, 252, 244, 0.72) 0%, rgba(255, 252, 244, 0) 48%),
+    linear-gradient(180deg, rgba(255, 252, 244, 0.36) 0%, rgba(242, 246, 236, 0.18) 100%);
+}
+
+.forest-scroll {
+  position: relative;
+  z-index: 1;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0 12px;
+  scrollbar-color: theme(colors.moss) transparent;
+  scrollbar-width: thin;
+}
+
+.forest-tree-art {
+  pointer-events: none;
+  opacity: 0.92;
+  filter: drop-shadow(0 8px 7px rgba(63, 107, 82, 0.12));
+}
+
+.forest-leaf-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.forest-leaf-node:focus-visible .knowledge-bloom,
+.forest-leaf-node:hover .knowledge-bloom {
+  filter: drop-shadow(0 0 5px rgba(255, 246, 205, 0.95));
+}
+
+/* 知识点 = 树上的白色小花点，呼吸脉动提示可点 */
+.knowledge-bloom {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: filter 160ms ease;
+}
+
+.knowledge-bloom.is-selected circle:nth-child(2) {
+  fill: #FFF6D2;
+}
+
+.forest-leaf-label,
+.forest-mastery-label,
+.forest-subject-label,
+.forest-count-label {
+  pointer-events: none;
+  font-family: inherit;
+  paint-order: stroke;
+  stroke: theme(colors.mist);
+  stroke-linejoin: round;
+}
+
+.forest-leaf-label {
+  fill: theme(colors.ink);
+  stroke-width: 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.forest-mastery-label {
+  fill: theme(colors.muted);
+  stroke-width: 2.5px;
+  font-size: 10px;
+}
+
+.forest-subject-label {
+  fill: theme(colors.forest);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.forest-count-label {
+  fill: theme(colors.muted);
+  font-size: 10px;
+}
+
+.forest-motes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.forest-mote {
+  position: absolute;
+  bottom: 32px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #fff8d7;
+  box-shadow: 0 0 9px 3px rgba(255, 248, 215, 0.35);
+  opacity: 0;
+}
+
+.forest-mote-1 { left: 12%; }
+.forest-mote-2 { left: 31%; }
+.forest-mote-3 { left: 53%; }
+.forest-mote-4 { left: 74%; }
+.forest-mote-5 { left: 89%; }
+
+.prescription-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  cursor: default;
+  border: 0;
+  background: rgba(31, 36, 34, 0.24);
+}
+
+.prescription-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 50;
+  width: min(440px, 100vw);
+  height: 100dvh;
+  pointer-events: none;
+  transform: translateX(102%);
+  border-left: 1px solid #e3e1db;
+  background: #ffffff;
+  box-shadow: -14px 0 36px rgba(31, 36, 34, 0.12);
+}
+
+.prescription-panel.is-open {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+@keyframes leaf-grow {
+  from { opacity: 0; transform: scale(0); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes knowledge-breathe {
+  0%, 100% { transform: scale(0.94); opacity: 0.9; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+/* 花芯轻微明灭：幅度小、周期短，像树上花点含蓄地闪一下 */
+@keyframes knowledge-twinkle {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 1; }
+}
+
+@keyframes mote-rise {
+  0% { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.75); }
+  22% { opacity: 0.48; }
+  72% { opacity: 0.26; }
+  100% { opacity: 0; transform: translate3d(20px, -300px, 0) scale(1.08); }
+}
+
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .forest-leaf {
+    animation: leaf-grow 560ms cubic-bezier(0.2, 0.75, 0.25, 1.15) both;
+  }
+
+  .knowledge-bloom {
+    animation: knowledge-breathe 3.4s ease-in-out infinite;
+  }
+
+  .knowledge-spark {
+    animation: knowledge-twinkle 2.6s ease-in-out infinite;
+  }
+
+  .forest-mote {
+    animation: mote-rise 12s linear infinite;
+  }
+
+  .forest-mote-2 { animation-delay: -8s; animation-duration: 14s; }
+  .forest-mote-3 { animation-delay: -4s; animation-duration: 11s; }
+  .forest-mote-4 { animation-delay: -10s; animation-duration: 15s; }
+  .forest-mote-5 { animation-delay: -6s; animation-duration: 13s; }
+
+  .prescription-panel {
+    transition: transform 240ms ease-out;
+  }
+
+  .prescription-backdrop {
+    animation: backdrop-in 180ms ease-out both;
+  }
+}
+
+.motion-reduced *,
+.motion-reduced *::before,
+.motion-reduced *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.motion-reduced .forest-motes {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .forest-motes {
+    display: none;
+  }
+}
+
+/* ── 启动开场封面 ────────────────────────────────────────── */
+
+.cover-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  background-color: #e9ecdc;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+.cover-photo,
+.cover-soft,
+.cover-wash {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.cover-photo {
+  transform-origin: center;
+  transform: translateZ(0) scale(1);
+  background-color: #e9ecdc;
+}
+
+/* 轻微虚化层：标题出现时交叉淡入，全程只动 opacity，不跑运行时 filter */
+.cover-soft {
+  opacity: 0;
+  will-change: opacity;
+  transform: translateZ(0);
+}
+
+.cover-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.18;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  background-image:
+    radial-gradient(ellipse at 72% 22%, rgba(255, 231, 169, 0.72) 0%, rgba(255, 236, 190, 0.2) 34%, rgba(255, 240, 205, 0) 66%),
+    linear-gradient(112deg, rgba(255, 244, 207, 0) 34%, rgba(255, 239, 190, 0.34) 49%, rgba(255, 244, 207, 0) 64%);
+}
+
+/* 缓慢飘动的柔光云：多层径向渐变叠成水彩云团，只动 transform，横向游走不抢标题 */
+.cover-clouds {
+  position: absolute;
+  inset: 0;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cover-cloud {
+  position: absolute;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 58% 68% at 30% 62%, rgba(255, 255, 252, 0.92) 0%, rgba(255, 255, 252, 0) 72%),
+    radial-gradient(ellipse 54% 64% at 62% 46%, rgba(255, 255, 250, 0.86) 0%, rgba(255, 255, 250, 0) 70%),
+    radial-gradient(ellipse 50% 56% at 82% 64%, rgba(255, 255, 248, 0.8) 0%, rgba(255, 255, 248, 0) 70%);
+  will-change: transform;
+  transform: translate3d(-80%, 0, 0);
+}
+
+.cover-cloud-1 {
+  top: 6%; left: -34%; width: 44%; height: 17%;
+  opacity: 0.5;
+}
+
+.cover-cloud-2 {
+  top: 19%; left: -40%; width: 34%; height: 13%;
+  opacity: 0.34;
+}
+
+.cover-cloud-3 {
+  top: 11%; left: -46%; width: 52%; height: 19%;
+  opacity: 0.28;
+}
+
+.cover-canopy {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+.cover-canopy-leaf {
+  position: absolute;
+  width: 35px;
+  opacity: 0.46;
+  transform-origin: 50% 12%;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+.cover-canopy-leaf img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cover-canopy-leaf-1 {
+  left: 18%;
+  top: 22%;
+  --leaf-tilt: -32deg;
+}
+
+.cover-canopy-leaf-2 {
+  left: 48%;
+  top: 17%;
+  width: 32px;
+  opacity: 0.4;
+  --leaf-tilt: 18deg;
+}
+
+.cover-canopy-leaf-3 {
+  left: 79%;
+  top: 24%;
+  width: 37px;
+  opacity: 0.44;
+  --leaf-tilt: 38deg;
+}
+
+.cover-motes {
+  position: absolute;
+  inset: 0;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cover-mote {
+  position: absolute;
+  bottom: 10%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff3ba;
+  box-shadow: 0 0 10px 3px rgba(255, 241, 174, 0.42);
+  opacity: 0;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+.cover-mote-1 { left: 18%; }
+.cover-mote-2 { left: 84%; }
+
+.cover-wash {
+  background-image:
+    linear-gradient(180deg, rgba(244, 243, 230, 0) 0%, rgba(244, 243, 230, 0.03) 50%, rgba(244, 243, 230, 0.14) 100%),
+    radial-gradient(ellipse at 50% 64%, rgba(250, 248, 236, 0.13) 0%, rgba(250, 248, 236, 0) 64%);
+}
+
+.cover-copy {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: min(92vw, 760px);
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.cover-title {
+  padding: 0.14em 0.2em 0.1em;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  font-family: 'Zhi Mang Xing', 'Xingkai SC', 'STXingkai', 'KaiTi', serif;
+  font-size: clamp(84px, 15vw, 168px);
+  font-weight: 400;
+  line-height: 1.04;
+  letter-spacing: 0.08em;
+  color: #182d1e;
+  /* 深色主体 + 多层浅色描边光晕：字更醒目，但字形与字体完全不变 */
+  paint-order: stroke fill;
+  -webkit-text-stroke: 5px rgba(255, 254, 244, 0.92);
+  text-shadow:
+    0 0 1px rgba(255, 255, 250, 0.95),
+    0 2px 2px rgba(255, 255, 250, 0.9),
+    0 3px 26px rgba(255, 253, 238, 0.9),
+    0 6px 46px rgba(255, 252, 230, 0.7);
+}
+
+.cover-subtitle {
+  display: inline-block;
+  margin-top: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: 'Zhi Mang Xing', 'Xingkai SC', 'STXingkai', 'KaiTi', serif;
+  font-size: clamp(22px, 2.5vw, 28px);
+  font-weight: 400;
+  letter-spacing: 0.15em;
+  color: #16291b;
+  text-shadow: 0 1px 2px rgba(255, 255, 250, 0.55);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+/* 进入引导：底部中央的书法小字 + 手绘双箭头，轻呼吸浮动，点击进入主界面 */
+.cover-enter {
+  position: absolute;
+  left: 50%;
+  bottom: 5.5%;
+  z-index: 2;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  color: #17301f;
+  font-family: 'Zhi Mang Xing', 'Xingkai SC', 'STXingkai', 'KaiTi', serif;
+  font-size: clamp(17px, 1.7vw, 20px);
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  cursor: pointer;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.5px rgba(255, 254, 244, 0.82);
+  text-shadow: 0 1px 2px rgba(255, 255, 248, 0.95), 0 0 14px rgba(255, 255, 245, 0.8);
+  transform: translateX(-50%);
+  will-change: opacity, transform;
+}
+
+.cover-enter-text {
+  display: block;
+  white-space: nowrap;
+}
+
+/* 手绘感双箭头：两道圆角描边 chevron，错落淡入深出 */
+.cover-enter-arrow {
+  position: relative;
+  display: block;
+  width: 22px;
+  height: 26px;
+  margin-top: 2px;
+}
+
+.cover-enter-arrow i {
+  position: absolute;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  border-right: 2.5px solid rgba(23, 48, 31, 0.92);
+  border-bottom: 2.5px solid rgba(23, 48, 31, 0.92);
+  transform: translateX(-50%) rotate(45deg);
+  filter: drop-shadow(0 0 2px rgba(255, 255, 248, 0.95)) drop-shadow(0 1px 2px rgba(255, 255, 248, 0.85));
+}
+
+.cover-enter-arrow i:first-child { top: 1px; opacity: 0.45; }
+.cover-enter-arrow i:last-child { top: 10px; opacity: 0.9; }
+
+.cover-enter:hover { color: #16301f; }
+.cover-enter:hover .cover-enter-arrow i { border-color: rgba(22, 48, 31, 0.95); }
+
+.cover-skip {
+  position: absolute;
+  top: 22px;
+  right: 26px;
+  padding: 9px 20px;
+  border: 1px solid rgba(34, 56, 42, 0.22);
+  border-radius: 999px;
+  background: rgba(250, 248, 238, 0.74);
+  color: #22382a;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  backdrop-filter: blur(3px);
+  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.cover-skip:hover {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(34, 56, 42, 0.42);
+  transform: translateY(-1px);
+}
+
+/* 叶子飘过拖出的柔光线：铺满画面，用 stroke-dashoffset 从左向右丝滑画出 */
+.cover-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.cover-trail-path {
+  fill: none;
+  stroke: url(#cover-trail-grad);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1900;
+  stroke-dashoffset: 1900;
+  opacity: 0;
+  will-change: stroke-dashoffset, opacity;
+}
+
+/* 单片真实水彩叶：从最左边那棵树的树冠里脱落（起点对准左树冠），外层负责位移 + 近大远小缩放 */
+.cover-fallen-leaf {
+  position: absolute;
+  left: 16%;
+  top: 20%;
+  width: 130px;
+  /* 关闭动效时不展示这片装饰叶，避免停在屏幕边缘 */
+  display: none;
+  transform-origin: 50% 8%;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  filter: drop-shadow(0 10px 14px rgba(60, 92, 54, 0.22));
+}
+
+/* 内层 img 只负责连续自转，与位移解耦，避免 transform 打架导致卡顿 */
+.cover-fallen-leaf img {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform-origin: 50% 42%;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* 云横向缓慢游走：从画面左侧一路飘到右侧，不同云不同周期，错落不整齐 */
+@keyframes cover-cloud-drift {
+  from { transform: translate3d(-80%, 0, 0); }
+  to { transform: translate3d(360%, 0, 0); }
+}
+
+/* 树冠呼吸：整片背景极轻微放大缩小 + 明暗起伏，像树在缓缓呼吸（只动 transform/opacity） */
+@keyframes cover-breathe {
+  0%, 100% { transform: translateZ(0) scale(1); opacity: 0.9; }
+  50% { transform: translateZ(0) scale(1.022); opacity: 1; }
+}
+
+@keyframes cover-canopy-wind {
+  0%, 100% { transform: translate3d(-13px, 0, 0) rotate(calc(var(--leaf-tilt) - 6deg)); }
+  50% { transform: translate3d(13px, 0, 0) rotate(calc(var(--leaf-tilt) + 6deg)); }
+}
+
+@keyframes cover-glow-life {
+  0% { opacity: 0.15; }
+  18% { opacity: 0.28; }
+  33% { opacity: 0.35; }
+  40% { opacity: 0.3; }
+  64%, 100% { opacity: 0.15; }
+}
+
+@keyframes cover-mote-rise {
+  0% { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.8); }
+  25% { opacity: 0.48; }
+  70% { opacity: 0.3; }
+  100% { opacity: 0; transform: translate3d(16px, -190px, 0) scale(1.06); }
+}
+
+/* 从最左树冠脱落：起点 scale 0.28 → 标题区 1.35 → 飘远。位移已按视觉中心校准，叶尖正好扫过标题 */
+@keyframes cover-leaf-fall {
+  0%   { opacity: 0; transform: translate3d(-18px, 0, 0) scale(0.28); }
+  4%   { opacity: 1; }
+  20%  { transform: translate3d(62px, 3vh, 0) scale(0.52); }
+  30%  { transform: translate3d(-8px, 6vh, 0) scale(0.64); }
+  42%  { transform: translate3d(212px, 8.5vh, 0) scale(0.82); }
+  52%  { transform: translate3d(300px, 13vh, 0) scale(1.06); }
+  /* 标题区最近最大，叶尖扫过带出标题 */
+  62%  { transform: translate3d(380px, 16vh, 0) scale(1.35); }
+  72%  { transform: translate3d(540px, 30vh, 0) scale(1.12); }
+  80%  { transform: translate3d(740px, 52vh, 0) scale(0.92); }
+  /* 一路掉到页面最右下角（触底点贴住右边缘、叶子仍完整可见），再沿右边被风托起、向上翻飞出画 */
+  88%  { opacity: 0.95; transform: translate3d(1000px, 68vh, 0) scale(0.82); }
+  94%  { opacity: 0.85; transform: translate3d(1032px, 36vh, 0) scale(0.68); }
+  100% { opacity: 0; transform: translate3d(1102px, 13vh, 0) scale(0.5); }
+}
+
+/* 叶子自转单独一层：角度全程单调递进、各段跨度均匀更丝滑；标题区转一大截，下滑途中叶尖转到正上方，出屏时叶尖偏右上方 */
+@keyframes cover-leaf-spin {
+  0%   { transform: rotate(-32deg) skewY(0deg); }
+  14%  { transform: rotate(12deg) skewY(-6deg); }
+  28%  { transform: rotate(-10deg) skewY(4deg); }
+  40%  { transform: rotate(42deg) skewY(-5deg); }
+  50%  { transform: rotate(70deg) skewY(5deg); }
+  /* 标题区：叶尖扫过标题时连续转过约 160°，形成明显又丝滑的一次旋转 */
+  62%  { transform: rotate(168deg) skewY(-4deg); }
+  /* 向下滑：叶尖快速转正 */
+  72%  { transform: rotate(288deg) skewY(3deg); }
+  /* 78% 叶子仍完整可见时叶尖已到正上方 */
+  78%  { transform: rotate(360deg) skewY(0deg); }
+  /* 84% 触底前转向右上方，出屏全程保持叶尖偏右上 */
+  84%  { transform: rotate(400deg) skewY(2deg); }
+  88%  { transform: rotate(412deg) skewY(0deg); }
+  94%  { transform: rotate(412deg) skewY(0deg); }
+  100% { transform: rotate(412deg) skewY(0deg); }
+}
+
+/* 柔光线随叶子画出：dashoffset 从满到空，线从头亮到尾再整体淡出 */
+@keyframes cover-trail-draw {
+  0%   { stroke-dashoffset: 1900; opacity: 0; }
+  10%  { opacity: 0.9; }
+  62%  { opacity: 0.9; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* 背景轻微虚化：随标题出现淡入，停在很浅的强度，保证画面依旧舒服 */
+@keyframes cover-soft-in {
+  from { opacity: 0; }
+  to { opacity: 0.82; }
+}
+
+@keyframes cover-title-write {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; transform: translateZ(0) scale(0.96); }
+  to { clip-path: inset(0 0 0 0); opacity: 1; transform: translateZ(0) scale(1); }
+}
+
+@keyframes cover-subtitle-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* 进入引导淡入：保留 translateX(-50%) 定位，只动 opacity 与轻微上浮 */
+@keyframes cover-enter-in {
+  from { opacity: 0; transform: translate3d(-50%, 12px, 0); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0); }
+}
+
+/* 双箭头轻呼吸：整体上下浮动 + 两道 chevron 依次微亮，引导但不抢眼 */
+@keyframes cover-enter-breathe {
+  0%, 100% { transform: translate3d(-50%, 0, 0); }
+  50% { transform: translate3d(-50%, 7px, 0); }
+}
+
+@keyframes cover-enter-arrow-glow {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@keyframes cover-leave {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* 时序：叶子从左树冠脱落 → 约 1.3s 叶尖扫过标题区，标题随写、背景轻虚同步 → 1.95s 副标题 → 末段上扬飘走 */
+@media (prefers-reduced-motion: no-preference) {
+  /* 封面不自动消失：只有点击进入（.is-leaving）才淡出 */
+  .cover-screen.is-leaving {
+    animation: cover-leave 500ms ease-in both;
+  }
+
+  /* 背景的树缓缓呼吸：极轻微缩放 + 明暗起伏，比之前明显但不晃眼 */
+  .cover-photo {
+    animation: cover-breathe 8000ms ease-in-out infinite;
+  }
+
+  /* 云缓缓横向游走 */
+  .cover-clouds {
+    display: block;
+  }
+
+  .cover-cloud-1 { animation: cover-cloud-drift 62s linear infinite; }
+  .cover-cloud-2 { animation: cover-cloud-drift 84s linear -20s infinite; }
+  .cover-cloud-3 { animation: cover-cloud-drift 108s linear -46s infinite; }
+
+  .cover-glow {
+    animation: cover-glow-life 5000ms ease-in-out both;
+  }
+
+  .cover-canopy {
+    display: block;
+  }
+
+  .cover-canopy-leaf {
+    animation: cover-canopy-wind 3800ms ease-in-out -1200ms infinite;
+  }
+
+  .cover-canopy-leaf-2 {
+    animation-duration: 3400ms;
+    animation-delay: -2600ms;
+  }
+
+  .cover-canopy-leaf-3 {
+    animation-duration: 4000ms;
+    animation-delay: -700ms;
+  }
+
+  .cover-motes {
+    display: block;
+  }
+
+  .cover-mote {
+    animation: cover-mote-rise 10s linear infinite;
+  }
+
+  .cover-mote-2 { animation-delay: -6s; animation-duration: 12s; }
+
+  .cover-fallen-leaf {
+    display: block;
+    /* linear 匀速贯穿，不在关键点减速，飘落更流畅；2500ms 比之前略快 */
+    animation: cover-leaf-fall 2500ms linear both;
+  }
+
+  /* 内层自转：同样匀速，与位移解耦 */
+  .cover-fallen-leaf img {
+    animation: cover-leaf-spin 2500ms linear both;
+  }
+
+  /* 柔光线：与叶子同一条弧线、同一节奏画出 */
+  .cover-trail-path {
+    animation: cover-trail-draw 2500ms linear both;
+  }
+
+  /* 标题揭示对齐叶尖横扫标题文字区：叶子约 1.3s 触到标题左端，1.85s 扫到右端 */
+  .cover-title {
+    clip-path: inset(0 100% 0 0);
+    /* 提前栅格化本地字形，避免正式显现时掉帧；视觉上仍完全隐藏 */
+    opacity: 0.001;
+    animation: cover-title-write 560ms cubic-bezier(0.4, 0, 0.25, 1) 1300ms forwards;
+  }
+
+  /* 背景虚化跟着标题一起淡入，强度很浅，只为衬托标题 */
+  .cover-soft {
+    animation: cover-soft-in 700ms ease-out 1300ms forwards;
+  }
+
+  .cover-subtitle {
+    /* 与标题一样预先绘制，正式淡入从 1.95s 开始 */
+    opacity: 0.001;
+    animation: cover-subtitle-in 800ms ease-out 1950ms forwards;
+  }
+
+  /* 进入引导：2.7s 淡入，3.4s 起轻呼吸浮动，双箭头错峰微亮 */
+  .cover-enter {
+    opacity: 0.001;
+    animation:
+      cover-enter-in 700ms ease-out 2700ms forwards,
+      cover-enter-breathe 2600ms ease-in-out 3400ms infinite;
+  }
+
+  .cover-enter-arrow i:first-child {
+    animation: cover-enter-arrow-glow 2600ms ease-in-out 3400ms infinite;
+  }
+
+  .cover-enter-arrow i:last-child {
+    animation: cover-enter-arrow-glow 2600ms ease-in-out 3930ms infinite;
   }
 }

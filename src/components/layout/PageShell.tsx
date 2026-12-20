@@ -6,14 +6,21 @@ interface PageShellProps {
   description?: string
   backTo?: { to: string; label: string }
   actions?: ReactNode
+  /** 主题背景：不传=与图谱页一致的浅水彩底；mistake=错题页纸页底纹；none=纯色 */
+  scene?: 'graph' | 'mistake' | 'none'
   children: ReactNode
 }
 
 /** 内页统一骨架：返回入口 + 标题 + 内容区，不做固定悬浮导航栏 */
-export default function PageShell({ title, description, backTo, actions, children }: PageShellProps) {
+export default function PageShell({ title, description, backTo, actions, scene, children }: PageShellProps) {
+  const sceneClass = scene === 'mistake'
+    ? 'page-scene page-scene-mistake'
+    : scene === 'none'
+      ? ''
+      : 'page-scene page-scene-graph'
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="border-b border-line bg-canvas">
+    <div className={`flex min-h-full flex-col ${sceneClass}`}>
+      <header className="border-b border-moss/20 bg-paper/70">
         <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-10 py-5">
           {backTo ? (
             <Link

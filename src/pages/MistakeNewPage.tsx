@@ -192,6 +192,7 @@ export default function MistakeNewPage() {
       const draft: NewKnowledgePointDraft = {
         ...newPoint,
         name: newPoint.name.trim(),
+        subject: newPoint.subject.trim() || '生物',
         keyPoints: newPoint.keyPoints.map((point) => point.trim()).filter(Boolean),
         pitfall: newPoint.pitfall.trim(),
         reason: newPoint.reason.trim(),
@@ -265,6 +266,7 @@ export default function MistakeNewPage() {
       title="记录错题"
       description="拍照识别或直接粘贴题干，AI 给出带置信度与理由的匹配建议；你确认后才挂载。"
       backTo={{ to: '/', label: '返回知识图谱' }}
+      scene="mistake"
     >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <section className="card-surface p-6">
@@ -274,7 +276,7 @@ export default function MistakeNewPage() {
           <div
             onDragOver={(event) => event.preventDefault()}
             onDrop={handleDrop}
-            className="mt-5 flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-10 text-center"
+            className="mistake-dropzone mt-5 flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-10 text-center"
           >
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
               <rect x="6.5" y="10.5" width="27" height="20" rx="4" stroke="#B7BDB9" strokeWidth="1.4" />
@@ -363,7 +365,7 @@ export default function MistakeNewPage() {
             maxLength={MAX_CHARS}
             disabled={matching || saving}
             placeholder={'粘贴完整题干与选项，例如：\n已知二叉树的先序序列为 ABDECF，中序序列为 DBEAFC，求后序序列。'}
-            className="mt-5 w-full flex-1 resize-y rounded-lg border border-line bg-canvas/60 p-3.5 text-body leading-7 text-ink placeholder:text-muted/60 disabled:opacity-70"
+            className="mistake-question-editor mt-5 w-full flex-1 resize-y rounded-lg border border-line bg-canvas/60 p-3.5 text-body leading-7 text-ink placeholder:text-muted/60 disabled:opacity-70"
           />
           <div className="mt-2 flex items-center justify-between text-hint text-muted">
             <span>题干会自动保存在本机，调用失败也不会清空</span>
@@ -534,6 +536,24 @@ export default function MistakeNewPage() {
                       disabled={saving}
                       className="mt-1.5 w-full rounded-lg border border-line bg-white p-2.5 text-body text-ink"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="new-point-subject" className="text-hint font-medium text-ink">学科</label>
+                    <input
+                      id="new-point-subject"
+                      value={newPoint.subject}
+                      maxLength={20}
+                      list="new-point-subject-options"
+                      placeholder="生物"
+                      onChange={(event) => updateNewPoint({ subject: event.target.value })}
+                      disabled={saving}
+                      className="mt-1.5 w-full rounded-lg border border-line bg-white p-2.5 text-body text-ink"
+                    />
+                    <datalist id="new-point-subject-options">
+                      <option value="生物" />
+                      <option value="数学" />
+                      <option value="物理" />
+                    </datalist>
                   </div>
                   <div>
                     <label htmlFor="new-point-pitfall" className="text-hint font-medium text-ink">易错点</label>

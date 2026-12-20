@@ -3,6 +3,7 @@ import { isTauriRuntime } from './db'
 import type {
   DiagnosisRecord,
   ExplanationDraft,
+  KnowledgePrescription,
   MistakeContext,
   ReviewOutcome,
   ReviewPlan,
@@ -29,6 +30,16 @@ export async function fetchMistakeContext(mistakeId: number): Promise<MistakeCon
   assertRuntime()
   try {
     return await invoke<MistakeContext>('get_mistake_context', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 知识森林叶片处方：读取现有症状、诊断与掌握度轨迹，不写库 */
+export async function fetchKnowledgePrescription(pointId: number): Promise<KnowledgePrescription> {
+  assertRuntime()
+  try {
+    return await invoke<KnowledgePrescription>('get_knowledge_prescription', { pointId })
   } catch (error) {
     throw new Error(toMessage(error))
   }

@@ -29,10 +29,13 @@ const MAX_KEY_POINTS: usize = 4;
 pub struct KnowledgePointNode {
     pub id: i64,
     pub name: String,
+    pub subject: String,
     pub summary: String,
     pub mastery: i64,
     pub mistakes_count: i64,
     pub prerequisite_id: Option<i64>,
+    pub related_ids: Vec<i64>,
+    pub next_review_at: Option<String>,
 }
 
 /// 知识卡列表用的完整卡片：要点从 summary 按行还原，自测题从 quiz_json 解析
@@ -71,10 +74,11 @@ fn clamp_field(value: &str) -> String {
 /// 图谱节点列表：按创建顺序返回，最多 MAX_POINTS 个
 pub fn list_points(connection: &Connection) -> Result<Vec<KnowledgePointNode>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT id, name, summary, mastery, mistakes_count, prerequisite_id \
+        "SELECT id, name, summary, mastery, mistakes_count, prerequisite_id, subject, related_ids, next_review_at \
          FROM knowledge_points ORDER BY id ASC LIMIT ?1",
     )?;
     let rows = statement.query_map(params![MAX_POINTS], |row| {
+        let related_json = row.get::<_, String>(7)?;
         Ok(KnowledgePointNode {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -82,6 +86,9 @@ pub fn list_points(connection: &Connection) -> Result<Vec<KnowledgePointNode>, A
             mastery: row.get(3)?,
             mistakes_count: row.get(4)?,
             prerequisite_id: row.get(5)?,
+            subject: row.get(6)?,
+            related_ids: serde_json::from_str(&related_json).unwrap_or_default(),
+            next_review_at: row.get(8)?,
         })
     })?;
 
@@ -172,6 +179,15 @@ fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
 
         cleaned.push(NoteCardDraft {
             name,
+            subject: {
+                let subject = clamp_field(&card.subject);
+                let subject = if subject.is_empty() {
+                    "生物".to_string()
+                } else {
+                    subject
+                };
+                subject.chars().take(20).collect()
+            },
             key_points,
             memory_hint: clamp_field(&card.memory_hint),
             quiz: card
@@ -266,10 +282,11 @@ pub fn create_cards(
         let key_points = card.key_points.join("\n");
         transaction.execute(
             "INSERT INTO knowledge_points \
-             (name, summary, memory_hint, quiz_json, source_quote, related_ids, mastery, mistakes_count, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, 0, ?7, ?8, ?8)",
+             (name, subject, summary, memory_hint, quiz_json, source_quote, related_ids, mastery, mistakes_count, source, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', ?7, 0, ?8, ?9, ?9)",
             params![
                 card.name,
+                card.subject,
                 key_points,
                 card.memory_hint,
                 quiz_json,
@@ -282,10 +299,13 @@ pub fn create_cards(
         created.push(KnowledgePointNode {
             id: transaction.last_insert_rowid(),
             name: card.name.clone(),
+            subject: card.subject.clone(),
             summary: key_points,
             mastery: INITIAL_MASTERY,
             mistakes_count: 0,
             prerequisite_id: None,
+            related_ids: Vec::new(),
+            next_review_at: None,
         });
     }
 
@@ -322,6 +342,7 @@ pub fn create_cards(
             )?;
             if let Some(node) = created.get_mut(index) {
                 node.prerequisite_id = Some(found_prerequisite);
+                node.related_ids = related;
             }
         }
     }

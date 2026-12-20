@@ -19,6 +19,7 @@ pub(crate) const DATA_DIR: &str = r"D:\zhimai-data";
 const MIGRATION_001: &str = include_str!("../../migrations/001_init.sql");
 const MIGRATION_002: &str = include_str!("../../migrations/002_source_label.sql");
 const MIGRATION_003: &str = include_str!("../../migrations/003_diagnosis_detail.sql");
+const MIGRATION_004: &str = include_str!("../../migrations/004_subject.sql");
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +40,11 @@ pub fn database_path(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(path)
 }
 
-/// 旧库只复制不删除：迁移成功后原文件留在原处，用户确认数据无误后可自行清理
+/// 旧库只复制不删除：迁移成功后原文件留在原处，用户确认数据无误后可自行清理。
+///
+/// 加固：复制前校验旧库结构完整。若旧库被外部工具改坏（表存在但无列定义、
+/// 或 WAL 与主库不一致），盲目复制会让后续迁移失败、应用启动即退出。
+/// 校验不通过时跳过复制，让 open() 在目标位置新建干净库，保证应用永远能启动。
 fn copy_legacy_database(app: &AppHandle, path: &Path) -> Result<(), AppError> {
     if path.exists() {
         return Ok(());
@@ -51,7 +56,36 @@ fn copy_legacy_database(app: &AppHandle, path: &Path) -> Result<(), AppError> {
     if !legacy.exists() {
         return Ok(());
     }
+    if !is_usable_database(&legacy) {
+        // 旧库损坏：不复制、不阻塞，交由 open() 新建干净库
+        return Ok(());
+    }
     copy_database_files(&legacy, path)
+}
+
+/// 校验一个库是否结构完整可用：能打开、核心表存在且能读到列定义。
+fn is_usable_database(path: &Path) -> bool {
+    let connection = match Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) {
+        Ok(connection) => connection,
+        Err(_) => return false,
+    };
+    for table in ["knowledge_points", "mistakes", "diagnoses", "_migrations"] {
+        let columns: i64 = match connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1)",
+            [table],
+            |row| row.get(0),
+        ) {
+            Ok(count) => count,
+            Err(_) => return false,
+        };
+        if columns == 0 {
+            return false;
+        }
+    }
+    true
 }
 
 /// 复制主库与 WAL 附属文件：WAL 模式的最新数据可能还在 -wal 里，必须一起搬
@@ -85,6 +119,7 @@ fn migrate(connection: &mut Connection) -> Result<(), AppError> {
     apply_migration(connection, 1, MIGRATION_001)?;
     apply_migration(connection, 2, MIGRATION_002)?;
     apply_migration(connection, 3, MIGRATION_003)?;
+    apply_migration(connection, 4, MIGRATION_004)?;
     Ok(())
 }
 
@@ -170,19 +205,20 @@ mod tests {
 
         migrate(&mut connection).expect("执行 002");
 
-        let source: String = connection
+        let (source, subject): (String, String) = connection
             .query_row(
-                "SELECT source FROM knowledge_points WHERE name = '旧笔记'",
+                "SELECT source, subject FROM knowledge_points WHERE name = '旧笔记'",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .expect("读取来源");
+            .expect("读取来源与学科");
         assert_eq!(source, "笔记生成");
+        assert_eq!(subject, "生物");
         let version: i64 = connection
             .query_row("SELECT MAX(version) FROM _migrations", [], |row| row.get(0))
             .expect("读取版本");
-        // 老库升级后会一路补到最新版本（003 补诊断详情字段）
-        assert_eq!(version, 3);
+        // 老库升级后会一路补到最新版本（004 补学科字段）
+        assert_eq!(version, 4);
     }
 
     #[test]
@@ -192,6 +228,7 @@ mod tests {
 
         let cards = vec![NoteCardDraft {
             name: "光反应".to_string(),
+            subject: "生物".to_string(),
             key_points: vec![
                 "在类囊体薄膜上进行".to_string(),
                 "产生 ATP 与 NADPH".to_string(),
@@ -210,15 +247,16 @@ mod tests {
         assert_eq!(outcome.created[0].mastery, 50);
         assert_eq!(outcome.total, 1);
 
-        let (source, summary): (String, String) = connection
+        let (source, summary, subject): (String, String, String) = connection
             .query_row(
-                "SELECT source, summary FROM knowledge_points WHERE name = '光反应'",
+                "SELECT source, summary, subject FROM knowledge_points WHERE name = '光反应'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .expect("读取落库结果");
         assert_eq!(source, "笔记生成");
         assert_eq!(summary, "在类囊体薄膜上进行\n产生 ATP 与 NADPH");
+        assert_eq!(subject, "生物");
     }
 
     #[test]

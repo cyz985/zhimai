@@ -5,7 +5,16 @@ export default {
     extend: {
       colors: {
         canvas: '#F7F6F3',
-        paper: '#FFFFFF',
+        paper: '#FFFCF4',
+        mist: '#F2F6EC',
+        forest: '#3F6B52',
+        moss: '#7C9A6E',
+        clay: '#B9614F',
+        'amber-soft': '#C99A4E',
+        bark: {
+          DEFAULT: '#866C50',
+          light: '#B49A78',
+        },
         ink: '#1F2422',
         muted: '#6B736F',
         line: '#E3E1DB',
@@ -16,19 +25,19 @@ export default {
         },
         accent: '#C4703C',
         mastery: {
-          red: '#C0503F',
-          yellow: '#C99A3E',
-          green: '#4C8C5A',
+          red: '#B9614F',
+          yellow: '#C99A4E',
+          green: '#3F6B52',
         },
       },
       fontFamily: {
         sans: ['Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
-        card: '12px',
+        card: '18px',
       },
       boxShadow: {
-        card: '0 1px 2px rgba(31, 36, 34, 0.04), 0 8px 24px rgba(31, 36, 34, 0.05)',
+        card: '0 8px 28px rgba(70, 88, 58, 0.09), 0 2px 6px rgba(70, 88, 58, 0.05)',
       },
       fontSize: {
         hint: ['12px', '18px'],

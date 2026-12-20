@@ -3,7 +3,7 @@ use tauri::State;
 
 use crate::ai::explanation::{self, ExplanationDraft, ReviewPlan};
 use crate::db::diagnoses::{
-    self, DiagnosisRecord, MistakeContext, ReviewOutcome, SaveDiagnosisRequest,
+    self, DiagnosisRecord, KnowledgePrescription, MistakeContext, ReviewOutcome, SaveDiagnosisRequest,
 };
 use crate::db::mastery;
 use crate::error::AppError;
@@ -20,6 +20,19 @@ pub fn get_mistake_context(
         .lock()
         .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
     diagnoses::load_context(&connection, mistake_id)
+}
+
+/// 叶片处方单：读取既有症状、最近诊断、复习计划与真实掌握度轨迹
+#[tauri::command]
+pub fn get_knowledge_prescription(
+    state: State<'_, AppState>,
+    point_id: i64,
+) -> Result<KnowledgePrescription, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    diagnoses::load_prescription(&connection, point_id)
 }
 
 /// 错因讲解：锁只用于读上下文，网络请求期间不占用数据库
