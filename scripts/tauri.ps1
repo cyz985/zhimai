@@ -1,4 +1,4 @@
-# 用便携工具链启动 / 打包 Tauri（不占用 C 盘，不依赖全局环境变量）
+﻿# 用便携工具链启动 / 打包 Tauri（不占用 C 盘，不依赖全局环境变量）
 # 用法：powershell -ExecutionPolicy Bypass -File scripts\tauri.ps1 dev
 #       powershell -ExecutionPolicy Bypass -File scripts\tauri.ps1 build
 #
@@ -21,6 +21,9 @@ $env:CARGO_HOME = Join-Path $toolchainRoot 'cargo'
 $env:RUSTUP_HOME = Join-Path $toolchainRoot 'rustup'
 $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 $env:CARGO_TARGET_DIR = 'D:\zb\target'
+$env:TEMP = Join-Path $env:CARGO_TARGET_DIR 'temp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
 $env:PATH = "$(Join-Path $env:CARGO_HOME 'bin');$(Join-Path $toolchainRoot 'msys64\ucrt64\bin');$env:PATH"
 
 Set-Location $projectRoot
