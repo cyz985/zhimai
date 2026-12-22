@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom'
 import PageShell from '../components/layout/PageShell'
 import { useKnowledgeCards } from '../features/graph/useKnowledgeCards'
+import { openAuthDialog, useAuthState } from '../lib/auth'
 import { MASTERY_THRESHOLDS, MAX_KNOWLEDGE_POINTS } from '../lib/constants'
-import type { KnowledgeCard } from '../lib/types'
+import type { AsyncState, KnowledgeCard } from '../lib/types'
 
 type MasteryTone = 'weak' | 'half' | 'solid'
 
@@ -80,7 +81,14 @@ function KnowledgeCardItem({ card }: { card: KnowledgeCard }) {
 }
 
 export default function CardListPage() {
-  const { state, reload } = useKnowledgeCards()
+  const { state: fetchedState, reload } = useKnowledgeCards()
+  const { user, ready } = useAuthState()
+  const isGuest = ready && user === null
+  const state: AsyncState<KnowledgeCard[]> = !ready
+    ? { status: 'loading' }
+    : isGuest
+      ? { status: 'success', data: [] }
+      : fetchedState
 
   return (
     <PageShell
@@ -131,13 +139,17 @@ export default function CardListPage() {
             <circle cx="92" cy="76" r="9" fill="#E7EFEC" stroke="#2F6A5E" strokeWidth="1.4" />
             <path d="M88 76h8M92 72v8" stroke="#2F6A5E" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
-          <h2 className="text-subtitle font-semibold text-ink">还没有知识卡</h2>
+          <h2 className="text-subtitle font-semibold text-ink">{isGuest ? '登录后查看你的知识点' : '还没有知识卡'}</h2>
           <p className="max-w-[420px] text-body text-muted">
-            还没有知识卡，先导入一段笔记试试。拍照识别或直接粘贴文字，AI 会整理成可编辑的卡片。
+            {isGuest
+              ? '游客可以浏览界面，但知识卡只归属于登录账号；这里不会展示 demo 或其他账号的数据。'
+              : '还没有知识卡，先导入一段笔记试试。拍照识别或直接粘贴文字，AI 会整理成可编辑的卡片。'}
           </p>
-          <Link to="/notes/import" className="btn-primary">
-            去导入笔记
-          </Link>
+          {isGuest ? (
+            <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>登录/注册</button>
+          ) : (
+            <Link to="/notes/import" className="btn-primary">去导入笔记</Link>
+          )}
         </div>
       ) : null}
 

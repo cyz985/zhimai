@@ -71,13 +71,17 @@ fn clamp_field(value: &str) -> String {
     }
 }
 
-/// 图谱节点列表：按创建顺序返回，最多 MAX_POINTS 个
-pub fn list_points(connection: &Connection) -> Result<Vec<KnowledgePointNode>, AppError> {
+/// 图谱节点列表：按创建顺序返回，最多 MAX_POINTS 个。
+/// 只返回当前用户名下的节点；游客（None）绑定 NULL，比较恒不成立，自然得到空列表。
+pub fn list_points(
+    connection: &Connection,
+    user_id: Option<i64>,
+) -> Result<Vec<KnowledgePointNode>, AppError> {
     let mut statement = connection.prepare(
         "SELECT id, name, summary, mastery, mistakes_count, prerequisite_id, subject, related_ids, next_review_at \
-         FROM knowledge_points ORDER BY id ASC LIMIT ?1",
+         FROM knowledge_points WHERE owner_user_id = ?2 ORDER BY id ASC LIMIT ?1",
     )?;
-    let rows = statement.query_map(params![MAX_POINTS], |row| {
+    let rows = statement.query_map(params![MAX_POINTS, user_id], |row| {
         let related_json = row.get::<_, String>(7)?;
         Ok(KnowledgePointNode {
             id: row.get(0)?,
@@ -100,12 +104,15 @@ pub fn list_points(connection: &Connection) -> Result<Vec<KnowledgePointNode>, A
 }
 
 /// 知识卡列表：把 summary 按行还原成核心要点，自测题从 quiz_json 解析
-pub fn list_cards(connection: &Connection) -> Result<Vec<KnowledgeCard>, AppError> {
+pub fn list_cards(
+    connection: &Connection,
+    user_id: Option<i64>,
+) -> Result<Vec<KnowledgeCard>, AppError> {
     let mut statement = connection.prepare(
         "SELECT id, name, summary, memory_hint, quiz_json, source_quote, mastery, source \
-         FROM knowledge_points ORDER BY id DESC LIMIT ?1",
+         FROM knowledge_points WHERE owner_user_id = ?2 ORDER BY id DESC LIMIT ?1",
     )?;
-    let rows = statement.query_map(params![MAX_POINTS], |row| {
+    let rows = statement.query_map(params![MAX_POINTS, user_id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
@@ -207,11 +214,15 @@ fn clean_cards(cards: Vec<NoteCardDraft>) -> Vec<NoteCardDraft> {
     cleaned
 }
 
-fn find_id_by_name(connection: &Connection, name: &str) -> Result<Option<i64>, AppError> {
+fn find_id_by_name(
+    connection: &Connection,
+    user_id: Option<i64>,
+    name: &str,
+) -> Result<Option<i64>, AppError> {
     let found = connection
         .query_row(
-            "SELECT id FROM knowledge_points WHERE name = ?1 LIMIT 1",
-            params![name],
+            "SELECT id FROM knowledge_points WHERE name = ?1 AND owner_user_id = ?2",
+            params![name, user_id],
             |row| row.get::<_, i64>(0),
         )
         .optional()?;
@@ -221,8 +232,15 @@ fn find_id_by_name(connection: &Connection, name: &str) -> Result<Option<i64>, A
 /// 用户确认后写入知识点库：单事务完成去重、上限校验、插入与前置关系解析
 pub fn create_cards(
     connection: &mut Connection,
+    user_id: Option<i64>,
     cards: Vec<NoteCardDraft>,
 ) -> Result<CreateCardsOutcome, AppError> {
+    // 游客没有归属，写库会造出 owner_user_id = 0 的孤儿数据，直接拒绝
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能写入知识点".to_string(),
+        ));
+    };
     let candidates = clean_cards(cards);
     if candidates.is_empty() {
         return Err(AppError::InvalidInput(
@@ -230,10 +248,12 @@ pub fn create_cards(
         ));
     }
 
-    let existing: i64 =
-        connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| {
-            row.get(0)
-        })?;
+    // 上限按当前用户名下的知识点数算，别把别人的节点算进来
+    let existing: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM knowledge_points WHERE owner_user_id = ?1",
+        [owner_user_id],
+        |row| row.get(0),
+    )?;
     if existing >= MAX_POINTS {
         return Err(AppError::InvalidInput(format!(
             "知识点已有 {existing} 个，达到 {MAX_POINTS} 个上限。请先在图谱里合并或删除已有节点再导入"
@@ -247,7 +267,7 @@ pub fn create_cards(
     let mut skipped_names: Vec<String> = Vec::new();
     let mut to_insert: Vec<NoteCardDraft> = Vec::new();
     for card in candidates {
-        if find_id_by_name(&transaction, &card.name)?.is_some() {
+        if find_id_by_name(&transaction, Some(owner_user_id), &card.name)?.is_some() {
             skipped_names.push(card.name);
             continue;
         }
@@ -282,8 +302,8 @@ pub fn create_cards(
         let key_points = card.key_points.join("\n");
         transaction.execute(
             "INSERT INTO knowledge_points \
-             (name, subject, summary, memory_hint, quiz_json, source_quote, related_ids, mastery, mistakes_count, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', ?7, 0, ?8, ?9, ?9)",
+             (name, subject, summary, memory_hint, quiz_json, source_quote, related_ids, mastery, mistakes_count, source, created_at, updated_at, owner_user_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', ?7, 0, ?8, ?9, ?9, ?10)",
             params![
                 card.name,
                 card.subject,
@@ -293,7 +313,8 @@ pub fn create_cards(
                 card.source_quote,
                 INITIAL_MASTERY,
                 SOURCE_NOTE,
-                now
+                now,
+                owner_user_id
             ],
         )?;
         created.push(KnowledgePointNode {
@@ -318,7 +339,7 @@ pub fn create_cards(
         let mut prerequisite_id: Option<i64> = None;
         let mut related: Vec<i64> = Vec::new();
         for name in &card.prerequisites {
-            let Some(found_id) = find_id_by_name(&transaction, name)? else {
+            let Some(found_id) = find_id_by_name(&transaction, Some(owner_user_id), name)? else {
                 continue;
             };
             if found_id == self_id
@@ -337,8 +358,9 @@ pub fn create_cards(
             let related_json = serde_json::to_string(&related)
                 .map_err(|error| AppError::Application(format!("关联知识点序列化失败：{error}")))?;
             transaction.execute(
-                "UPDATE knowledge_points SET prerequisite_id = ?2, related_ids = ?3, updated_at = ?4 WHERE id = ?1",
-                params![self_id, found_prerequisite, related_json, now],
+                "UPDATE knowledge_points SET prerequisite_id = ?2, related_ids = ?3, updated_at = ?4 \
+                 WHERE id = ?1 AND owner_user_id = ?5",
+                params![self_id, found_prerequisite, related_json, now, owner_user_id],
             )?;
             if let Some(node) = created.get_mut(index) {
                 node.prerequisite_id = Some(found_prerequisite);
@@ -355,4 +377,60 @@ pub fn create_cards(
         skipped_names,
         total,
     })
+}
+
+/// 待复习列表上限：一次只列一屏，避免复习页变成滚动长列表
+const MAX_DUE_REVIEWS: i64 = 50;
+
+/// 待复习节点：下次复习日期已到（含今天）的知识点，掌握度越低越靠前。
+/// 自测题取该知识点最近一条诊断，没有就返回空数组，前端据此决定先出题还是直接复习。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DueReview {
+    pub id: i64,
+    pub name: String,
+    pub subject: String,
+    pub mastery: i64,
+    pub review_level: i64,
+    pub next_review_at: String,
+    pub mistakes_count: i64,
+    pub quiz: Vec<QuizItem>,
+}
+
+/// 到期复习：三张表各自带归属，自测题子查询也只查当前用户的诊断
+pub fn list_due_reviews(
+    connection: &Connection,
+    user_id: Option<i64>,
+    today: &str,
+) -> Result<Vec<DueReview>, AppError> {
+    let mut statement = connection.prepare(
+        "SELECT kp.id, kp.name, kp.subject, kp.mastery, kp.review_level, kp.next_review_at, kp.mistakes_count, \
+                (SELECT d.quiz_json FROM diagnoses d \
+                   JOIN mistakes m ON m.id = d.mistake_id AND m.owner_user_id = d.owner_user_id \
+                  WHERE m.knowledge_point_id = kp.id AND m.owner_user_id = kp.owner_user_id \
+                    AND d.owner_user_id = kp.owner_user_id \
+                    AND d.quiz_json IS NOT NULL AND d.quiz_json NOT IN ('', '[]') \
+                  ORDER BY d.id DESC LIMIT 1) \
+           FROM knowledge_points kp \
+          WHERE kp.owner_user_id = ?1 AND kp.next_review_at IS NOT NULL AND kp.next_review_at <> '' \
+            AND kp.next_review_at <= ?2 \
+          ORDER BY kp.mastery ASC, kp.next_review_at ASC \
+          LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![user_id, today, MAX_DUE_REVIEWS], |row| {
+        let quiz_json: Option<String> = row.get(7)?;
+        Ok(DueReview {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            subject: row.get(2)?,
+            mastery: row.get(3)?,
+            review_level: row.get(4)?,
+            next_review_at: row.get(5)?,
+            mistakes_count: row.get(6)?,
+            quiz: quiz_json
+                .and_then(|raw| serde_json::from_str::<Vec<QuizItem>>(&raw).ok())
+                .unwrap_or_default(),
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }

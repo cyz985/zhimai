@@ -26,6 +26,11 @@ reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["time"] }
 # 启动时把 .env 读进进程环境变量；已存在的环境变量优先，不会覆盖
 dotenvy = "0.15"
+# v3 多用户地基：密码只存「随机盐 + sha256 摘要」，绝不存明文
+sha2 = "0.11"
+getrandom = "0.2"
+# B 站跳转：用系统默认浏览器打开搜索页（权限见 capabilities/default.json）
+tauri-plugin-shell = "2"
 
 [profile.release]
 codegen-units = 1

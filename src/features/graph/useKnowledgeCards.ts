@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useAuthUser } from '../../lib/auth'
 import { fetchKnowledgeCards } from '../../lib/knowledge'
 import type { AsyncState, KnowledgeCard } from '../../lib/types'
 
@@ -9,6 +10,7 @@ export function useKnowledgeCards(): {
 } {
   const [state, setState] = useState<AsyncState<KnowledgeCard[]>>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const user = useAuthUser()
 
   useEffect(() => {
     let alive = true
@@ -29,7 +31,7 @@ export function useKnowledgeCards(): {
     return () => {
       alive = false
     }
-  }, [attempt])
+  }, [attempt, user?.id])
 
   const reload = useCallback(() => setAttempt((value) => value + 1), [])
 

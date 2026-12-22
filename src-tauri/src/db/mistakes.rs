@@ -25,10 +25,13 @@ const MAX_OCR_CHARS: usize = 8000;
 const MAX_REASON_CHARS: usize = 600;
 const MAX_MISTAKES: i64 = 100;
 
+// 两张表各自带归属：m 用调用方传入的 user_id 过滤，k 跟随 m 的归属，
+// 避免「自己的错题挂到别人的知识点名称上」这种跨用户串数据
 const MISTAKE_SELECT: &str =
     "SELECT m.id, m.content, m.ocr_text, m.image_path, m.knowledge_point_id, \
      COALESCE(k.name, '未关联知识点'), m.match_confidence, m.match_reason, m.error_type, m.status, m.created_at \
-     FROM mistakes m LEFT JOIN knowledge_points k ON k.id = m.knowledge_point_id";
+     FROM mistakes m LEFT JOIN knowledge_points k \
+     ON k.id = m.knowledge_point_id AND k.owner_user_id = m.owner_user_id";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,11 +91,11 @@ fn checked_text(
     Ok(trimmed.to_string())
 }
 
-fn point_exists(connection: &Connection, id: i64) -> Result<bool, AppError> {
+fn point_exists(connection: &Connection, user_id: Option<i64>, id: i64) -> Result<bool, AppError> {
     let found = connection
         .query_row(
-            "SELECT id FROM knowledge_points WHERE id = ?1",
-            [id],
+            "SELECT id FROM knowledge_points WHERE id = ?1 AND owner_user_id = ?2",
+            params![id, user_id],
             |row| row.get::<_, i64>(0),
         )
         .optional()?;
@@ -115,15 +118,24 @@ fn read_mistake_row(row: &Row<'_>) -> rusqlite::Result<MistakeRecord> {
     })
 }
 
-fn get_mistake(connection: &Connection, id: i64) -> Result<MistakeRecord, AppError> {
-    let sql = format!("{MISTAKE_SELECT} WHERE m.id = ?1");
-    Ok(connection.query_row(&sql, [id], read_mistake_row)?)
+fn get_mistake(
+    connection: &Connection,
+    user_id: Option<i64>,
+    id: i64,
+) -> Result<MistakeRecord, AppError> {
+    let sql = format!("{MISTAKE_SELECT} WHERE m.id = ?1 AND m.owner_user_id = ?2");
+    Ok(connection.query_row(&sql, params![id, user_id], read_mistake_row)?)
 }
 
-pub fn list_mistakes(connection: &Connection) -> Result<Vec<MistakeRecord>, AppError> {
-    let sql = format!("{MISTAKE_SELECT} ORDER BY m.id DESC LIMIT {MAX_MISTAKES}");
+pub fn list_mistakes(
+    connection: &Connection,
+    user_id: Option<i64>,
+) -> Result<Vec<MistakeRecord>, AppError> {
+    let sql = format!(
+        "{MISTAKE_SELECT} WHERE m.owner_user_id = ?1 ORDER BY m.id DESC LIMIT {MAX_MISTAKES}"
+    );
     let mut statement = connection.prepare(&sql)?;
-    let rows = statement.query_map([], read_mistake_row)?;
+    let rows = statement.query_map(params![user_id], read_mistake_row)?;
     let mut mistakes = Vec::new();
     for row in rows {
         mistakes.push(row?);
@@ -134,12 +146,15 @@ pub fn list_mistakes(connection: &Connection) -> Result<Vec<MistakeRecord>, AppE
 /// 创建错题来源的新知识点；调用者必须已经开启事务。
 fn create_point_from_mistake(
     connection: &Connection,
+    user_id: i64,
     draft: &NewKnowledgePointDraft,
     now: &str,
 ) -> Result<i64, AppError> {
-    let total: i64 = connection.query_row("SELECT COUNT(*) FROM knowledge_points", [], |row| {
-        row.get(0)
-    })?;
+    let total: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM knowledge_points WHERE owner_user_id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?;
     if total >= MAX_POINTS {
         return Err(AppError::InvalidInput(format!(
             "知识点已有 {total} 个，达到 {MAX_POINTS} 个上限。请先合并已有节点，或改挂到已有知识点"
@@ -147,8 +162,8 @@ fn create_point_from_mistake(
     }
     if connection
         .query_row(
-            "SELECT id FROM knowledge_points WHERE name = ?1 LIMIT 1",
-            [&draft.name],
+            "SELECT id FROM knowledge_points WHERE name = ?1 AND owner_user_id = ?2 LIMIT 1",
+            params![draft.name, user_id],
             |row| row.get::<_, i64>(0),
         )
         .optional()?
@@ -165,7 +180,7 @@ fn create_point_from_mistake(
         .into_iter()
         .chain(draft.related_ids.iter().copied())
     {
-        if !point_exists(connection, id)? {
+        if !point_exists(connection, Some(user_id), id)? {
             return Err(AppError::InvalidInput(format!(
                 "关系知识点 {id} 已不存在，请重新选择；本次未写入任何数据"
             )));
@@ -179,8 +194,8 @@ fn create_point_from_mistake(
     connection.execute(
         "INSERT INTO knowledge_points \
          (name, subject, summary, memory_hint, quiz_json, source_quote, prerequisite_id, related_ids, \
-          mastery, mistakes_count, source, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, '[]', '', ?5, ?6, ?7, 0, ?8, ?9, ?9)",
+          mastery, mistakes_count, source, created_at, updated_at, owner_user_id) \
+         VALUES (?1, ?2, ?3, ?4, '[]', '', ?5, ?6, ?7, 0, ?8, ?9, ?9, ?10)",
         params![
             draft.name,
             draft.subject,
@@ -190,7 +205,8 @@ fn create_point_from_mistake(
             related_json,
             INITIAL_MASTERY_FROM_MISTAKE,
             SOURCE_MISTAKE,
-            now
+            now,
+            user_id
         ],
     )?;
     Ok(connection.last_insert_rowid())
@@ -199,8 +215,15 @@ fn create_point_from_mistake(
 /// 用户确认后挂载错题。已有 / 新知识点两种路径最终共用错题插入和计数 +1。
 pub fn confirm_mistake(
     connection: &mut Connection,
+    user_id: Option<i64>,
     request: ConfirmMistakeRequest,
 ) -> Result<ConfirmMistakeOutcome, AppError> {
+    // 游客没有归属，写库会造出 owner_user_id = 0 的孤儿数据，直接拒绝
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能记录错题".to_string(),
+        ));
+    };
     let content = checked_text(&request.content, "错题干", MAX_CONTENT_CHARS, true)?;
     let ocr_text = checked_text(&request.ocr_text, "OCR 文本", MAX_OCR_CHARS, false)?;
     let reason = checked_text(&request.reason, "挂载理由", MAX_REASON_CHARS, true)?;
@@ -224,7 +247,7 @@ pub fn confirm_mistake(
     let now = Utc::now().to_rfc3339();
     let transaction = connection.transaction()?;
     let knowledge_point_id = if let Some(id) = request.knowledge_point_id {
-        if !point_exists(&transaction, id)? {
+        if !point_exists(&transaction, Some(owner_user_id), id)? {
             return Err(AppError::InvalidInput(
                 "所选知识点已不存在，请重新匹配或选择；本次未写入错题".to_string(),
             ));
@@ -241,13 +264,13 @@ pub fn confirm_mistake(
                 "新知识点必须保留 AI 给出的低置信度".to_string(),
             ));
         }
-        create_point_from_mistake(&transaction, &draft, &now)?
+        create_point_from_mistake(&transaction, owner_user_id, &draft, &now)?
     };
 
     transaction.execute(
         "INSERT INTO mistakes \
-         (content, ocr_text, image_path, knowledge_point_id, match_confidence, match_reason, error_type, status, created_at) \
-         VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'attached', ?7)",
+         (content, ocr_text, image_path, knowledge_point_id, match_confidence, match_reason, error_type, status, created_at, owner_user_id) \
+         VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'attached', ?7, ?8)",
         params![
             content,
             ocr_text,
@@ -255,20 +278,22 @@ pub fn confirm_mistake(
             request.confidence,
             reason,
             request.error_type,
-            now
+            now,
+            owner_user_id
         ],
     )?;
     let mistake_id = transaction.last_insert_rowid();
     transaction.execute(
         "UPDATE knowledge_points \
-         SET mistakes_count = mistakes_count + 1, updated_at = ?2 WHERE id = ?1",
-        params![knowledge_point_id, now],
+         SET mistakes_count = mistakes_count + 1, updated_at = ?2 \
+         WHERE id = ?1 AND owner_user_id = ?3",
+        params![knowledge_point_id, now, owner_user_id],
     )?;
 
-    let mistake = get_mistake(&transaction, mistake_id)?;
+    let mistake = get_mistake(&transaction, Some(owner_user_id), mistake_id)?;
     let knowledge_point_mistakes_count = transaction.query_row(
-        "SELECT mistakes_count FROM knowledge_points WHERE id = ?1",
-        [knowledge_point_id],
+        "SELECT mistakes_count FROM knowledge_points WHERE id = ?1 AND owner_user_id = ?2",
+        params![knowledge_point_id, owner_user_id],
         |row| row.get(0),
     )?;
     transaction.commit()?;
@@ -295,8 +320,8 @@ mod tests {
     fn insert_point(connection: &Connection, name: &str) -> i64 {
         connection
             .execute(
-                "INSERT INTO knowledge_points (name, summary, source, created_at, updated_at) \
-                 VALUES (?1, '核心要点', '笔记生成', '2026-01-01', '2026-01-01')",
+                "INSERT INTO knowledge_points (name, summary, source, created_at, updated_at, owner_user_id) \
+                 VALUES (?1, '核心要点', '笔记生成', '2026-01-01', '2026-01-01', 1)",
                 [name],
             )
             .expect("写入测试知识点");
@@ -335,7 +360,8 @@ mod tests {
         let mut connection = setup();
         let point_id = insert_point(&connection, "二叉树");
         let outcome =
-            confirm_mistake(&mut connection, request(Some(point_id))).expect("确认挂到已有知识点");
+            confirm_mistake(&mut connection, Some(1), request(Some(point_id)))
+                .expect("确认挂到已有知识点");
 
         assert_eq!(outcome.knowledge_point_mistakes_count, 1);
         assert_eq!(outcome.mistake.knowledge_point_id, Some(point_id));
@@ -363,7 +389,8 @@ mod tests {
         request.confidence = Some(30);
         request.new_point = Some(draft);
 
-        let outcome = confirm_mistake(&mut connection, request).expect("新知识点与错题一起入库");
+        let outcome =
+            confirm_mistake(&mut connection, Some(1), request).expect("新知识点与错题一起入库");
         let new_id = outcome.mistake.knowledge_point_id.expect("关联新知识点");
         let (mastery, source, prerequisite, related, memory_hint): (
             i64,
@@ -384,7 +411,7 @@ mod tests {
         assert_eq!(related, format!("[{related_id}]"));
         assert_eq!(memory_hint, "易错点：混淆左旋与右旋方向");
         assert_eq!(outcome.knowledge_point_mistakes_count, 1);
-        assert_eq!(list_mistakes(&connection).expect("读取错题列表").len(), 1);
+        assert_eq!(list_mistakes(&connection, Some(1)).expect("读取错题列表").len(), 1);
     }
 
     #[test]
@@ -395,8 +422,8 @@ mod tests {
         request.confidence = Some(20);
         request.new_point = Some(new_draft(None));
 
-        let outcome =
-            confirm_mistake(&mut connection, request).expect("独立新知识点与错题一起入库");
+        let outcome = confirm_mistake(&mut connection, Some(1), request)
+            .expect("独立新知识点与错题一起入库");
         let new_id = outcome.mistake.knowledge_point_id.expect("关联新知识点");
         let (prerequisite, related, mistakes_count, mistakes): (Option<i64>, String, i64, i64) =
             connection

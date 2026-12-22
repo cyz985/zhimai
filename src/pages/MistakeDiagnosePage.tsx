@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
+import { requireLogin } from '../lib/auth'
 import { MASTERY_BAND_DOT, MASTERY_BAND_HEX, MASTERY_BAND_LABEL, masteryBand } from '../lib/constants'
 import {
   fetchMistakeContext,
@@ -354,7 +355,7 @@ export default function MistakeDiagnosePage() {
 
             {explainError ? (
               <div className="mt-4">
-                <ErrorBanner message={explainError} onRetry={handleExplain} />
+                <ErrorBanner message={explainError} onRetry={() => requireLogin(() => void handleExplain())} />
               </div>
             ) : null}
 
@@ -369,7 +370,7 @@ export default function MistakeDiagnosePage() {
                 <p className="mt-3 text-body text-muted">
                   会用错题干、知识卡要点和你笔记里的原话生成三段内容：错在哪、用自己的话怎么讲、怎么记。
                 </p>
-                <button type="button" className="btn-primary mt-4" onClick={handleExplain}>
+                <button type="button" className="btn-primary mt-4" onClick={() => requireLogin(() => void handleExplain())}>
                   生成讲解
                 </button>
               </>
@@ -393,7 +394,7 @@ export default function MistakeDiagnosePage() {
                   <h3 className="text-hint text-muted">记忆提示</h3>
                   <p className="mt-1 text-body text-ink">{explanation.memoryTip}</p>
                 </div>
-                <button type="button" className="btn-ghost" onClick={handleExplain} disabled={explainBusy}>
+                <button type="button" className="btn-ghost" onClick={() => requireLogin(() => void handleExplain())} disabled={explainBusy}>
                   重新生成
                 </button>
               </div>
@@ -410,7 +411,7 @@ export default function MistakeDiagnosePage() {
 
             {planError ? (
               <div className="mt-4">
-                <ErrorBanner message={planError} onRetry={handlePlan} />
+                <ErrorBanner message={planError} onRetry={() => requireLogin(() => void handlePlan())} />
               </div>
             ) : null}
 
@@ -430,7 +431,7 @@ export default function MistakeDiagnosePage() {
                 <button
                   type="button"
                   className="btn-primary mt-4"
-                  onClick={handlePlan}
+                  onClick={() => requireLogin(() => void handlePlan())}
                   disabled={!explanation}
                 >
                   生成复习计划
@@ -465,7 +466,7 @@ export default function MistakeDiagnosePage() {
                 </ol>
 
                 <p className="text-hint text-muted">先自己做一遍，再点下面的「我懂了」评分。</p>
-                <button type="button" className="btn-ghost" onClick={handlePlan}>
+                <button type="button" className="btn-ghost" onClick={() => requireLogin(() => void handlePlan())}>
                   换一组自测题
                 </button>
               </div>
@@ -480,7 +481,7 @@ export default function MistakeDiagnosePage() {
 
             {saveError ? (
               <div className="mt-4">
-                <ErrorBanner message={saveError} onRetry={handleSave} />
+                <ErrorBanner message={saveError} onRetry={() => requireLogin(() => void handleSave())} />
               </div>
             ) : null}
 
@@ -495,7 +496,7 @@ export default function MistakeDiagnosePage() {
                 <p className="mt-3 text-body text-muted">
                   先把讲解与复习计划写进诊断表，再记录这次复习的结果，掌握度才有依据可回看。
                 </p>
-                <button type="button" className="btn-primary mt-4" onClick={handleSave} disabled={saving}>
+                <button type="button" className="btn-primary mt-4" onClick={() => requireLogin(() => void handleSave())} disabled={saving}>
                   {saving ? '正在写入…' : '保存讲解与复习计划'}
                 </button>
               </>
@@ -513,7 +514,7 @@ export default function MistakeDiagnosePage() {
 
               {reviewError ? (
                 <div className="mt-3">
-                  <ErrorBanner message={reviewError} onRetry={() => handleReview(pendingScore)} />
+                  <ErrorBanner message={reviewError} onRetry={() => requireLogin(() => void handleReview(pendingScore))} />
                 </div>
               ) : null}
 
@@ -523,7 +524,7 @@ export default function MistakeDiagnosePage() {
                     key={option.score}
                     type="button"
                     className={option.primary ? 'btn-primary' : 'btn-ghost'}
-                    onClick={() => handleReview(option.score)}
+                    onClick={() => requireLogin(() => void handleReview(option.score))}
                     disabled={!canReview}
                     title={option.hint}
                   >

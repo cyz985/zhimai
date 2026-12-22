@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useAuthUser } from '../../lib/auth'
 import { fetchKnowledgePoints } from '../../lib/knowledge'
 import type { AsyncState, KnowledgePointNode } from '../../lib/types'
 
@@ -9,6 +10,7 @@ export function useKnowledgePoints(): {
 } {
   const [state, setState] = useState<AsyncState<KnowledgePointNode[]>>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const user = useAuthUser()
 
   useEffect(() => {
     let alive = true
@@ -29,7 +31,7 @@ export function useKnowledgePoints(): {
     return () => {
       alive = false
     }
-  }, [attempt])
+  }, [attempt, user?.id])
 
   const reload = useCallback(() => setAttempt((value) => value + 1), [])
 

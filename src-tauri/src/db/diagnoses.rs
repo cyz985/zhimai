@@ -89,7 +89,11 @@ pub struct ReviewOutcome {
 }
 
 /// 读取错题上下文。未挂载知识点的错题不能做讲解，这里直接给出可操作提示
-pub fn load_context(connection: &Connection, mistake_id: i64) -> Result<MistakeContext, AppError> {
+pub fn load_context(
+    connection: &Connection,
+    user_id: Option<i64>,
+    mistake_id: i64,
+) -> Result<MistakeContext, AppError> {
     let row = connection
         .query_row(
             "SELECT m.content, m.error_type, kp.id, kp.name, kp.mastery, kp.review_level,
@@ -97,8 +101,9 @@ pub fn load_context(connection: &Connection, mistake_id: i64) -> Result<MistakeC
                     kp.quiz_json
              FROM mistakes m
              JOIN knowledge_points kp ON kp.id = m.knowledge_point_id
-             WHERE m.id = ?1",
-            [mistake_id],
+                  AND kp.owner_user_id = m.owner_user_id
+             WHERE m.id = ?1 AND m.owner_user_id = ?2",
+            params![mistake_id, user_id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -135,9 +140,11 @@ pub fn load_context(connection: &Connection, mistake_id: i64) -> Result<MistakeC
     else {
         // 区分「错题不存在」与「错题没挂知识点」，让前端能给出不同指引
         let exists: bool = connection
-            .query_row("SELECT 1 FROM mistakes WHERE id = ?1", [mistake_id], |_| {
-                Ok(true)
-            })
+            .query_row(
+                "SELECT 1 FROM mistakes WHERE id = ?1 AND owner_user_id = ?2",
+                params![mistake_id, user_id],
+                |_| Ok(true),
+            )
             .optional()?
             .unwrap_or(false);
         return Err(if exists {
@@ -167,20 +174,22 @@ pub fn load_context(connection: &Connection, mistake_id: i64) -> Result<MistakeC
         // 知识卡自测题解析失败按空数组处理，不影响讲解主流程
         card_quiz: serde_json::from_str(&card_quiz_json).unwrap_or_default(),
         note_quote,
-        latest_diagnosis: latest_diagnosis(connection, mistake_id)?,
+        latest_diagnosis: latest_diagnosis(connection, user_id, mistake_id)?,
     })
 }
 
 fn latest_diagnosis(
     connection: &Connection,
+    user_id: Option<i64>,
     mistake_id: i64,
 ) -> Result<Option<DiagnosisRecord>, AppError> {
     let record = connection
         .query_row(
             &format!(
-                "SELECT {DIAGNOSIS_COLUMNS} FROM diagnoses WHERE mistake_id = ?1 ORDER BY id DESC LIMIT 1"
+                "SELECT {DIAGNOSIS_COLUMNS} FROM diagnoses \
+                 WHERE mistake_id = ?1 AND owner_user_id = ?2 ORDER BY id DESC LIMIT 1"
             ),
-            [mistake_id],
+            params![mistake_id, user_id],
             read_diagnosis_row,
         )
         .optional()?;
@@ -244,13 +253,14 @@ pub struct KnowledgePrescription {
 /// 叶片处方单：只拼装既有知识点、错题与诊断记录，不生成新的诊断结论。
 pub fn load_prescription(
     connection: &Connection,
+    user_id: Option<i64>,
     point_id: i64,
 ) -> Result<KnowledgePrescription, AppError> {
     let point = connection
         .query_row(
             "SELECT id, name, subject, mastery, mistakes_count, next_review_at, memory_hint, created_at \
-             FROM knowledge_points WHERE id = ?1",
-            [point_id],
+             FROM knowledge_points WHERE id = ?1 AND owner_user_id = ?2",
+            params![point_id, user_id],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -271,9 +281,9 @@ pub fn load_prescription(
 
     let mut symptom_statement = connection.prepare(
         "SELECT id, content, error_type, created_at FROM mistakes \
-         WHERE knowledge_point_id = ?1 ORDER BY id DESC LIMIT 3",
+         WHERE knowledge_point_id = ?1 AND owner_user_id = ?2 ORDER BY id DESC LIMIT 3",
     )?;
-    let symptom_rows = symptom_statement.query_map([point_id], |row| {
+    let symptom_rows = symptom_statement.query_map(params![point_id, user_id], |row| {
         Ok(PrescriptionSymptom {
             mistake_id: row.get(0)?,
             content: row.get(1)?,
@@ -290,20 +300,22 @@ pub fn load_prescription(
         .query_row(
             &format!(
                 "SELECT {DIAGNOSIS_COLUMNS} FROM diagnoses \
-                 WHERE mistake_id IN (SELECT id FROM mistakes WHERE knowledge_point_id = ?1) \
+                 WHERE mistake_id IN (SELECT id FROM mistakes \
+                                      WHERE knowledge_point_id = ?1 AND owner_user_id = ?2) \
+                   AND owner_user_id = ?2 \
                  ORDER BY id DESC LIMIT 1"
             ),
-            [point_id],
+            params![point_id, user_id],
             read_diagnosis_row,
         )
         .optional()?;
 
     let mut history_statement = connection.prepare(
         "SELECT d.mastery_before, d.mastery_after, d.created_at FROM diagnoses d \
-         JOIN mistakes m ON m.id = d.mistake_id \
-         WHERE m.knowledge_point_id = ?1 ORDER BY d.id ASC",
+         JOIN mistakes m ON m.id = d.mistake_id AND m.owner_user_id = d.owner_user_id \
+         WHERE m.knowledge_point_id = ?1 AND m.owner_user_id = ?2 ORDER BY d.id ASC",
     )?;
-    let history_rows = history_statement.query_map([point_id], |row| {
+    let history_rows = history_statement.query_map(params![point_id, user_id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
@@ -348,8 +360,15 @@ pub fn load_prescription(
 /// 保存讲解与复习计划：一条诊断记录承载错题 ID、讲解、复习日期、自测题与时间
 pub fn save_diagnosis(
     connection: &mut Connection,
+    user_id: Option<i64>,
     request: &SaveDiagnosisRequest,
 ) -> Result<DiagnosisRecord, AppError> {
+    // 游客没有归属，写库会造出 owner_user_id = 0 的孤儿数据，直接拒绝
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能保存讲解".to_string(),
+        ));
+    };
     let cause_type = request.cause_type.trim();
     if !CAUSE_TYPES.contains(&cause_type) {
         return Err(AppError::InvalidInput(
@@ -389,7 +408,7 @@ pub fn save_diagnosis(
     }
 
     let transaction = connection.transaction()?;
-    let context = load_context(&transaction, request.mistake_id)?;
+    let context = load_context(&transaction, Some(owner_user_id), request.mistake_id)?;
     let now = Utc::now();
     let review_at = mastery::next_review_date(now, mastery::interval_days(context.review_level));
     let quiz_json = serde_json::to_string(&request.quiz)
@@ -400,8 +419,8 @@ pub fn save_diagnosis(
     transaction.execute(
         "INSERT INTO diagnoses
            (mistake_id, turns_json, understanding_score, gap_tags, mastery_before, mastery_after,
-            cause_type, cause_detail, explanation, memory_tip, review_at, quiz_json, created_at)
-         VALUES (?1, '[]', 0, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            cause_type, cause_detail, explanation, memory_tip, review_at, quiz_json, created_at, owner_user_id)
+         VALUES (?1, '[]', 0, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             request.mistake_id,
             gap_tags,
@@ -413,17 +432,18 @@ pub fn save_diagnosis(
             review_at,
             quiz_json,
             now.to_rfc3339(),
+            owner_user_id,
         ],
     )?;
     let diagnosis_id = transaction.last_insert_rowid();
     // 讲解做完即进入「已诊断」，列表页据此区分待处理错题
     transaction.execute(
-        "UPDATE mistakes SET status = 'diagnosed' WHERE id = ?1",
-        [request.mistake_id],
+        "UPDATE mistakes SET status = 'diagnosed' WHERE id = ?1 AND owner_user_id = ?2",
+        params![request.mistake_id, owner_user_id],
     )?;
     transaction.commit()?;
 
-    let record = latest_diagnosis(connection, request.mistake_id)?
+    let record = latest_diagnosis(connection, Some(owner_user_id), request.mistake_id)?
         .filter(|record| record.id == diagnosis_id)
         .ok_or_else(|| AppError::Application(format!("诊断 {diagnosis_id} 写入后读取失败")))?;
     Ok(record)
@@ -434,10 +454,17 @@ pub fn save_diagnosis(
 /// 这是「融合」与「拼接」的分界线：返回的 mastery_after 就是知识卡与图谱下次读到的值。
 pub fn submit_review(
     connection: &mut Connection,
+    user_id: Option<i64>,
     mistake_id: i64,
     diagnosis_id: Option<i64>,
     understanding_score: i64,
 ) -> Result<ReviewOutcome, AppError> {
+    // 游客没有归属，回写会造出 owner_user_id = 0 的孤儿数据，直接拒绝
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能提交复习".to_string(),
+        ));
+    };
     if !(MIN_SCORE..=MAX_SCORE).contains(&understanding_score) {
         return Err(AppError::InvalidInput(
             "理解度评分需要在 0-5 之间".to_string(),
@@ -445,7 +472,7 @@ pub fn submit_review(
     }
 
     let transaction = connection.transaction()?;
-    let context = load_context(&transaction, mistake_id)?;
+    let context = load_context(&transaction, Some(owner_user_id), mistake_id)?;
     let mastery_before = context.mastery;
     let mastery_after = mastery::apply_signal(mastery_before, understanding_score);
     let review_level = mastery::next_level(context.review_level, understanding_score);
@@ -458,13 +485,14 @@ pub fn submit_review(
         "UPDATE knowledge_points
             SET mastery = ?1, review_level = ?2, last_reviewed_at = ?3, next_review_at = ?4,
                 updated_at = ?3
-          WHERE id = ?5",
+          WHERE id = ?5 AND owner_user_id = ?6",
         params![
             mastery_after,
             review_level,
             now_text,
             next_review_at,
-            context.knowledge_point_id
+            context.knowledge_point_id,
+            owner_user_id
         ],
     )?;
 
@@ -472,8 +500,8 @@ pub fn submit_review(
         Some(id) => {
             let belongs: bool = transaction
                 .query_row(
-                    "SELECT 1 FROM diagnoses WHERE id = ?1 AND mistake_id = ?2",
-                    params![id, mistake_id],
+                    "SELECT 1 FROM diagnoses WHERE id = ?1 AND mistake_id = ?2 AND owner_user_id = ?3",
+                    params![id, mistake_id, owner_user_id],
                     |_| Ok(true),
                 )
                 .optional()?
@@ -487,8 +515,9 @@ pub fn submit_review(
         }
         None => transaction
             .query_row(
-                "SELECT id FROM diagnoses WHERE mistake_id = ?1 ORDER BY id DESC LIMIT 1",
-                [mistake_id],
+                "SELECT id FROM diagnoses WHERE mistake_id = ?1 AND owner_user_id = ?2 \
+                 ORDER BY id DESC LIMIT 1",
+                params![mistake_id, owner_user_id],
                 |row| row.get::<_, i64>(0),
             )
             .optional()?,
@@ -501,13 +530,14 @@ pub fn submit_review(
                 "UPDATE diagnoses
                     SET understanding_score = ?1, mastery_before = ?2, mastery_after = ?3,
                         review_at = ?4
-                  WHERE id = ?5",
+                  WHERE id = ?5 AND owner_user_id = ?6",
                 params![
                     understanding_score,
                     mastery_before,
                     mastery_after,
                     next_review_at,
-                    id
+                    id,
+                    owner_user_id
                 ],
             )?;
             id
@@ -517,15 +547,16 @@ pub fn submit_review(
             transaction.execute(
                 "INSERT INTO diagnoses
                    (mistake_id, turns_json, understanding_score, gap_tags, mastery_before,
-                    mastery_after, review_at, created_at)
-                 VALUES (?1, '[]', ?2, '[]', ?3, ?4, ?5, ?6)",
+                    mastery_after, review_at, created_at, owner_user_id)
+                 VALUES (?1, '[]', ?2, '[]', ?3, ?4, ?5, ?6, ?7)",
                 params![
                     mistake_id,
                     understanding_score,
                     mastery_before,
                     mastery_after,
                     next_review_at,
-                    now_text
+                    now_text,
+                    owner_user_id
                 ],
             )?;
             transaction.last_insert_rowid()
@@ -533,8 +564,8 @@ pub fn submit_review(
     };
 
     transaction.execute(
-        "UPDATE mistakes SET status = 'diagnosed' WHERE id = ?1",
-        [mistake_id],
+        "UPDATE mistakes SET status = 'diagnosed' WHERE id = ?1 AND owner_user_id = ?2",
+        params![mistake_id, owner_user_id],
     )?;
     transaction.commit()?;
 
@@ -570,9 +601,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO knowledge_points (name, summary, memory_hint, source, source_quote,
-                    mastery, review_level, mistakes_count, created_at, updated_at)
+                    mastery, review_level, mistakes_count, created_at, updated_at, owner_user_id)
                  VALUES ('光反应', '- 场所：类囊体薄膜', '场所定在类囊体', '笔记生成', '光反应在类囊体薄膜上进行',
-                    20, 0, 1, '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z')",
+                    20, 0, 1, '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', 1)",
                 [],
             )
             .expect("插入知识点");
@@ -580,9 +611,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO mistakes (knowledge_point_id, content, ocr_text, match_confidence,
-                    match_reason, error_type, status, created_at)
+                    match_reason, error_type, status, created_at, owner_user_id)
                  VALUES (?1, '氧气和糖类都来自光反应', '', 82, '测试', '概念不清', 'pending',
-                    '2026-12-17T00:00:00Z')",
+                    '2026-12-17T00:00:00Z', 1)",
                 [point_id],
             )
             .expect("插入错题");
@@ -607,8 +638,8 @@ mod tests {
     fn save_diagnosis_keeps_explanation_and_schedule() {
         let mut connection = setup();
         let mistake_id = seed(&connection);
-        let record =
-            save_diagnosis(&mut connection, &sample_request(mistake_id)).expect("保存诊断");
+        let record = save_diagnosis(&mut connection, Some(1), &sample_request(mistake_id))
+            .expect("保存诊断");
 
         assert_eq!(record.mistake_id, mistake_id);
         assert_eq!(record.cause_type, "概念不清");
@@ -616,7 +647,7 @@ mod tests {
         assert_eq!(record.quiz.len(), 1);
         assert_eq!(record.mastery_before, 20);
 
-        let context = load_context(&connection, mistake_id).expect("读回上下文");
+        let context = load_context(&connection, Some(1), mistake_id).expect("读回上下文");
         assert_eq!(
             context.latest_diagnosis.expect("应能读回诊断").id,
             record.id
@@ -627,11 +658,11 @@ mod tests {
     fn review_writes_back_mastery_and_schedule() {
         let mut connection = setup();
         let mistake_id = seed(&connection);
-        let record =
-            save_diagnosis(&mut connection, &sample_request(mistake_id)).expect("保存诊断");
+        let record = save_diagnosis(&mut connection, Some(1), &sample_request(mistake_id))
+            .expect("保存诊断");
 
-        let outcome =
-            submit_review(&mut connection, mistake_id, Some(record.id), 5).expect("回写掌握度");
+        let outcome = submit_review(&mut connection, Some(1), mistake_id, Some(record.id), 5)
+            .expect("回写掌握度");
         // 20 → 52：一次高分把薄弱的红节点推到黄档，而不是原地不动
         assert_eq!(outcome.mastery_before, 20);
         assert_eq!(outcome.mastery_after, 52);
@@ -672,8 +703,9 @@ mod tests {
     fn poor_score_pulls_level_back_to_first_interval() {
         let mut connection = setup();
         let mistake_id = seed(&connection);
-        submit_review(&mut connection, mistake_id, None, 5).expect("第一次复习");
-        let outcome = submit_review(&mut connection, mistake_id, None, 1).expect("第二次复习");
+        submit_review(&mut connection, Some(1), mistake_id, None, 5).expect("第一次复习");
+        let outcome =
+            submit_review(&mut connection, Some(1), mistake_id, None, 1).expect("第二次复习");
 
         assert_eq!(outcome.review_level, 0);
         assert!(outcome.mastery_after < outcome.mastery_before);
@@ -686,13 +718,13 @@ mod tests {
 
         let mut request = sample_request(mistake_id);
         request.cause_type = "心情不好".to_string();
-        assert!(save_diagnosis(&mut connection, &request).is_err());
+        assert!(save_diagnosis(&mut connection, Some(1), &request).is_err());
 
         let mut request = sample_request(mistake_id);
         request.quiz.clear();
-        assert!(save_diagnosis(&mut connection, &request).is_err());
+        assert!(save_diagnosis(&mut connection, Some(1), &request).is_err());
 
-        assert!(submit_review(&mut connection, mistake_id, None, 7).is_err());
+        assert!(submit_review(&mut connection, Some(1), mistake_id, None, 7).is_err());
     }
 
     #[test]
@@ -700,12 +732,12 @@ mod tests {
         let connection = setup();
         connection
             .execute(
-                "INSERT INTO mistakes (content, ocr_text, error_type, status, created_at)
-                 VALUES ('孤立错题', '', '粗心', 'pending', '2026-12-17T00:00:00Z')",
+                "INSERT INTO mistakes (content, ocr_text, error_type, status, created_at, owner_user_id)
+                 VALUES ('孤立错题', '', '粗心', 'pending', '2026-12-17T00:00:00Z', 1)",
                 [],
             )
             .expect("插入错题");
-        let error = load_context(&connection, 1).expect_err("未挂载应报错");
+        let error = load_context(&connection, Some(1), 1).expect_err("未挂载应报错");
         assert!(error.to_string().contains("还没有挂载知识点"));
     }
 }

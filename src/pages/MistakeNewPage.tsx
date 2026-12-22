@@ -5,6 +5,7 @@ import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
 import { useKnowledgePoints } from '../features/graph/useKnowledgePoints'
+import { openAuthDialog, requireLogin, useAuthState } from '../lib/auth'
 import { readDraft, writeDraft } from '../lib/draft-store'
 import { confirmMistake, fetchMistakes, matchMistake, recognizeMistakeImage } from '../lib/mistakes'
 import type {
@@ -57,9 +58,16 @@ export default function MistakeNewPage() {
   const [mistakesState, setMistakesState] = useState<AsyncState<MistakeRecord[]>>({ status: 'loading' })
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { state: knowledgeState, reload: reloadKnowledge } = useKnowledgePoints()
+  const { user, ready } = useAuthState()
 
-  const points = knowledgeState.status === 'success' ? knowledgeState.data : []
-  const matchResult = matchState.status === 'success' ? matchState.data : null
+  const isGuest = ready && user === null
+  const points = user !== null && knowledgeState.status === 'success' ? knowledgeState.data : []
+  const matchResult = isGuest ? null : matchState.status === 'success' ? matchState.data : null
+  const visibleMistakesState: AsyncState<MistakeRecord[]> = !ready
+    ? { status: 'loading' }
+    : isGuest
+      ? { status: 'success', data: [] }
+      : mistakesState
   const matching = matchState.status === 'loading'
   const selectedCandidate = matchResult?.candidates.find(
     (candidate) => candidate.knowledgePointId === selectedPointId,
@@ -88,7 +96,7 @@ export default function MistakeNewPage() {
     return () => {
       alive = false
     }
-  }, [mistakeAttempt])
+  }, [mistakeAttempt, user?.id])
 
   const closeToast = useCallback(() => setToast(null), [])
 
@@ -98,6 +106,12 @@ export default function MistakeNewPage() {
     setCustomReason('')
     setNewPoint(null)
   }
+
+  useEffect(() => {
+    if (user) return
+    resetMatch()
+    setSaved(null)
+  }, [user])
 
   const updateQuestion = (value: string) => {
     setQuestion(value.slice(0, MAX_CHARS))
@@ -393,7 +407,7 @@ export default function MistakeNewPage() {
           <p className="mt-1 text-hint text-muted">高档一键确认，中档自行选择，低档编辑新知识点与关系；任何结果都可改挂。</p>
         </div>
 
-        {saved ? (
+        {saved && !isGuest ? (
           <div className="mt-4 rounded-card border border-primary/30 bg-primary-soft p-4" role="status">
             <p className="text-body font-medium text-primary-dark">错题 #{saved.mistake.id} 已成功挂到「{saved.mistake.knowledgePointName}」</p>
             <p className="mt-1 text-hint text-primary-dark/80">
@@ -678,7 +692,15 @@ export default function MistakeNewPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn-ghost" onClick={() => void handleMatch()} disabled={!canMatch}>重新匹配</button>
-                <button type="button" className="btn-primary" onClick={() => void handleConfirm()} disabled={saving}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    if (matchResult.tier === 'low') requireLogin(() => void handleConfirm())
+                    else void handleConfirm()
+                  }}
+                  disabled={saving}
+                >
                   {saving ? '正在写入…' : matchResult.tier === 'low' ? '确认新建知识点并挂载' : '确认挂载'}
                 </button>
               </div>
@@ -697,7 +719,7 @@ export default function MistakeNewPage() {
           <button type="button" className="btn-ghost shrink-0" onClick={() => setMistakeAttempt((attempt) => attempt + 1)}>刷新</button>
         </div>
 
-        {mistakesState.status === 'loading' ? (
+        {visibleMistakesState.status === 'loading' ? (
           <div className="mt-4 space-y-3" role="status">
             <div className="h-16 animate-pulse rounded-card bg-canvas" />
             <div className="h-16 animate-pulse rounded-card bg-canvas" />
@@ -705,22 +727,23 @@ export default function MistakeNewPage() {
           </div>
         ) : null}
 
-        {mistakesState.status === 'error' ? (
+        {visibleMistakesState.status === 'error' ? (
           <div className="mt-4 rounded-card border border-mastery-red/30 bg-[#FBEFED] p-4">
-            <p className="text-body text-mastery-red">{mistakesState.message}</p>
+            <p className="text-body text-mastery-red">{visibleMistakesState.message}</p>
             <button type="button" className="btn-ghost mt-3" onClick={() => setMistakeAttempt((attempt) => attempt + 1)}>重试读取</button>
           </div>
         ) : null}
 
-        {mistakesState.status === 'success' && mistakesState.data.length === 0 ? (
-          <div className="mt-4 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-10 text-center">
-            <p className="text-body text-muted">还没有错题，先录入一道错题试试</p>
+        {visibleMistakesState.status === 'success' && visibleMistakesState.data.length === 0 ? (
+          <div className="mt-4 flex flex-col items-center gap-4 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-10 text-center">
+            <p className="text-body text-muted">{isGuest ? '登录后查看你的错题记录，游客状态不展示其他账号的数据' : '还没有错题，先录入一道错题试试'}</p>
+            {isGuest ? <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>登录/注册</button> : null}
           </div>
         ) : null}
 
-        {mistakesState.status === 'success' && mistakesState.data.length > 0 ? (
+        {visibleMistakesState.status === 'success' && visibleMistakesState.data.length > 0 ? (
           <div className="mt-4 space-y-3">
-            {mistakesState.data.map((mistake) => (
+            {visibleMistakesState.data.map((mistake) => (
               <article key={mistake.id} className="rounded-card border border-line bg-canvas/60 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="whitespace-pre-wrap text-body leading-6 text-ink">{mistake.content}</p>

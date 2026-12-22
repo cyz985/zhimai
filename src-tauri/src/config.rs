@@ -20,6 +20,10 @@ pub struct StoredConfig {
     pub deepseek_api_key: Option<String>,
     #[serde(default, rename = "siliconflowApiKey")]
     pub siliconflow_api_key: Option<String>,
+    /// 当前登录用户 id：游客为 null / 字段不存在。
+    /// 只存 id，密码哈希在 users 表，登录态不写数据库。
+    #[serde(default, rename = "current_user")]
+    pub current_user: Option<i64>,
 }
 
 /// Key 的实际来源：设置页要告诉用户「当前生效的是哪一份」，避免改了 .env 却不生效的困惑。
@@ -126,6 +130,7 @@ mod tests {
         let config = StoredConfig {
             deepseek_api_key: Some("  sk-deep  ".to_string()),
             siliconflow_api_key: Some("   ".to_string()),
+            current_user: None,
         };
         assert_eq!(
             stored_key(&config, "DEEPSEEK_API_KEY"),

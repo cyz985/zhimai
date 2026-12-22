@@ -1,0 +1,565 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import PageShell from '../components/layout/PageShell'
+import { openAuthDialog, requireLogin, useAuthState } from '../lib/auth'
+import { MASTERY_BAND_DOT, MASTERY_BAND_HEX, MASTERY_BAND_LABEL, masteryBand } from '../lib/constants'
+import {
+  fetchKnowledgePrescription,
+  generateReviewPlan,
+  listDueReviews,
+  submitReview,
+} from '../lib/diagnoses'
+import { fetchKnowledgePoints } from '../lib/knowledge'
+import type {
+  AsyncState,
+  DiagnosisRecord,
+  DueReview,
+  KnowledgePointNode,
+  QuizItem,
+  ReviewOutcome,
+} from '../lib/types'
+
+interface ScoreOption {
+  score: number
+  label: string
+  hint: string
+}
+
+/** 与错题诊断页同一套自评口径：分数直接进 mastery::apply_signal */
+const SCORE_OPTIONS: ScoreOption[] = [
+  { score: 1, label: '还是不懂', hint: '退回到 1 天后复习' },
+  { score: 3, label: '有点模糊', hint: '保持当前间隔' },
+  { score: 4, label: '基本懂了', hint: '进入下一档间隔' },
+  { score: 5, label: '我懂了', hint: '进入下一档间隔' },
+]
+
+/** 回写落点：诊断表没有 mistake_id 就找不到知识点，所以必须先解析出这道错题 */
+interface ReviewTarget {
+  mistakeId: number
+  diagnosisId: number | null
+}
+
+function todayText(): string {
+  const today = new Date()
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+}
+
+/** 2026-12-25 → 12 月 25 日，空状态里只讲月日更自然 */
+function formatMonthDay(value: string | null): string | null {
+  if (!value) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (!match) return null
+  return `${Number(match[2])} 月 ${Number(match[3])} 日`
+}
+
+/**
+ * 一个知识点可能挂过多道错题、多条诊断。复习回写要落到这个知识点上，
+ * 因此取该知识点最近一条诊断（含它所属的错题）；没有任何诊断时退回最近一道错题。
+ */
+async function resolveTarget(pointId: number): Promise<ReviewTarget> {
+  const prescription = await fetchKnowledgePrescription(pointId)
+  const latest: DiagnosisRecord | null = prescription.latestDiagnosis
+  if (latest) return { mistakeId: latest.mistakeId, diagnosisId: latest.id }
+  const symptom = prescription.symptoms[0]
+  if (symptom) return { mistakeId: symptom.mistakeId, diagnosisId: null }
+  throw new Error('这个知识点还没有挂载错题，暂时无法回写复习结果')
+}
+
+function LoadingLines({ text }: { text: string }) {
+  return (
+    <div className="space-y-2.5" role="status" aria-live="polite">
+      <div className="h-3.5 w-4/5 animate-pulse rounded bg-line" />
+      <div className="h-3.5 w-full animate-pulse rounded bg-line" />
+      <div className="h-3.5 w-2/3 animate-pulse rounded bg-line" />
+      <p className="pt-1 text-hint text-muted">{text}</p>
+    </div>
+  )
+}
+
+function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-mastery-red/30 bg-[#FBEFED] px-4 py-3">
+      <p className="text-body leading-6 text-mastery-red">{message}</p>
+      <button type="button" className="btn-ghost shrink-0" onClick={onRetry}>
+        重试
+      </button>
+    </div>
+  )
+}
+
+function MasteryDot({ mastery }: { mastery: number }) {
+  const band = masteryBand(mastery)
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <i className={`h-2.5 w-2.5 rounded-full ${MASTERY_BAND_DOT[band]}`} />
+      掌握度 {mastery} · {MASTERY_BAND_LABEL[band]}
+    </span>
+  )
+}
+
+interface ReviewItemProps {
+  review: DueReview
+  expanded: boolean
+  /** 「再测一次」时强制重新出题，不复用上次的自测题 */
+  refreshQuiz: boolean
+  onToggle: () => void
+  onCompleted: (outcome: ReviewOutcome) => void
+}
+
+/** 单条待复习：展开后才读处方、出题，收起时不留请求 */
+function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: ReviewItemProps) {
+  const [targetState, setTargetState] = useState<AsyncState<ReviewTarget>>({ status: 'idle' })
+  const [prepareAttempt, setPrepareAttempt] = useState(0)
+  const [quiz, setQuiz] = useState<QuizItem[] | null>(null)
+  const [quizBusy, setQuizBusy] = useState(false)
+  const [quizError, setQuizError] = useState('')
+  const [quizNotice, setQuizNotice] = useState('')
+  /** 逐题作答：索引 → 用户写的答案，出题或提交失败都保留 */
+  const [answers, setAnswers] = useState<Record<number, string>>({})
+  const [score, setScore] = useState<number | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+
+  useEffect(() => {
+    if (!expanded) return
+    let alive = true
+    setQuizError('')
+    setQuizNotice('')
+    setTargetState({ status: 'loading' })
+
+    void (async () => {
+      let target: ReviewTarget
+      try {
+        target = await resolveTarget(review.id)
+      } catch (error) {
+        if (alive) {
+          setTargetState({
+            status: 'error',
+            message: error instanceof Error ? error.message : '读取知识点失败',
+          })
+        }
+        return
+      }
+      if (!alive) return
+      setTargetState({ status: 'success', data: target })
+
+      // 有现成自测题就直接复用，只有没有题或点「再测一次」时才花钱调模型
+      if (!refreshQuiz && review.quiz.length > 0) {
+        setQuiz(review.quiz)
+        return
+      }
+
+      setQuizBusy(true)
+      try {
+        const plan = await generateReviewPlan(target.mistakeId)
+        if (!alive) return
+        setQuiz(plan.quiz)
+        if (plan.quiz.length > 0) setQuizNotice('自测题由 AI 现场生成；先自己作答，再展开答案核对。')
+      } catch (error) {
+        if (!alive) return
+        const message = error instanceof Error ? error.message : '出题失败，请稍后重试'
+        if (review.quiz.length > 0) {
+          setQuiz(review.quiz)
+          setQuizNotice(`重新出题失败，已复用上次的自测题。原因：${message}`)
+        } else {
+          setQuizError(message)
+        }
+      } finally {
+        if (alive) setQuizBusy(false)
+      }
+    })()
+
+    return () => {
+      alive = false
+    }
+  }, [expanded, prepareAttempt, refreshQuiz, review.id, review.quiz])
+
+  const target = targetState.status === 'success' ? targetState.data : null
+  const canSubmit = target !== null && score !== null && !submitting
+
+  const handleSubmit = async () => {
+    if (!target || score === null || submitting) return
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const outcome = await submitReview(target.mistakeId, target.diagnosisId, score)
+      onCompleted(outcome)
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : '复习回写失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <article className="card-surface overflow-hidden">
+      <button
+        type="button"
+        className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left"
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-subtitle font-semibold text-ink">{review.name}</h2>
+            <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-hint text-muted">
+              {review.subject}
+            </span>
+          </div>
+          <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-hint text-muted">
+            <MasteryDot mastery={review.mastery} />
+            <span>下次复习 {review.nextReviewAt.slice(0, 10)}</span>
+            <span>自测题 {review.quiz.length} 道</span>
+            <span>关联错题 {review.mistakesCount} 道</span>
+          </p>
+        </div>
+        <span className="shrink-0 text-hint text-primary">{expanded ? '收起' : '开始复习'}</span>
+      </button>
+
+      {expanded ? (
+        <div className="space-y-4 border-t border-moss/20 bg-canvas/40 px-5 py-5">
+          {targetState.status === 'loading' || targetState.status === 'idle' ? (
+            <LoadingLines text="正在找到这个知识点对应的错题与最近诊断…" />
+          ) : null}
+
+          {targetState.status === 'error' ? (
+            <ErrorBanner
+              message={targetState.message}
+              onRetry={() => setPrepareAttempt((value) => value + 1)}
+            />
+          ) : null}
+
+          {quizBusy ? <LoadingLines text="正在按这个知识点出 1-2 道自测题…" /> : null}
+
+          {quizError ? (
+            <ErrorBanner message={`出题失败：${quizError}`} onRetry={() => setPrepareAttempt((value) => value + 1)} />
+          ) : null}
+
+          {quizNotice ? (
+            <p className="rounded-card border border-primary/30 bg-primary-soft px-4 py-2.5 text-hint text-primary-dark">
+              {quizNotice}
+            </p>
+          ) : null}
+
+          {!quizBusy && !quizError && quiz !== null ? (
+            <>
+              {quiz.length > 0 ? (
+                <ol className="space-y-3">
+                  {quiz.map((item, index) => (
+                    <li key={`${review.id}-quiz-${index}-${item.q.slice(0, 8)}`} className="rounded-card border border-line bg-paper/70 px-4 py-3">
+                      <p className="text-body leading-6 text-ink">
+                        {index + 1}. {item.q}
+                      </p>
+                      <textarea
+                        value={answers[index] ?? ''}
+                        onChange={(event) =>
+                          setAnswers((previous) => ({ ...previous, [index]: event.target.value }))
+                        }
+                        rows={2}
+                        placeholder="先自己写一遍答案，再看下面核对"
+                        className="mt-2 w-full resize-y rounded-lg border border-line bg-canvas/60 px-3 py-2 text-body leading-6 text-ink placeholder:text-muted/60"
+                      />
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-hint text-primary">看答案</summary>
+                        <p className="mt-1.5 text-body leading-6 text-muted">{item.a}</p>
+                      </details>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-body text-muted">
+                  这次没有生成出自测题。可以先口头复述一遍，再直接自评回写。
+                </p>
+              )}
+
+              <div className="border-t border-line pt-4">
+                <p className="text-body font-semibold text-ink">这次复习后，你懂了多少？</p>
+                <p className="mt-1 text-hint text-muted">
+                  分数只影响掌握度与下次复习间隔：高分进下一档，低分退回 1 天后。
+                </p>
+
+                {submitError ? (
+                  <div className="mt-3">
+                    <ErrorBanner message={submitError} onRetry={() => requireLogin(() => void handleSubmit())} />
+                  </div>
+                ) : null}
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {SCORE_OPTIONS.map((option) => (
+                    <button
+                      key={option.score}
+                      type="button"
+                      className={score === option.score ? 'btn-primary' : 'btn-ghost'}
+                      onClick={() => setScore(option.score)}
+                      disabled={submitting}
+                      title={option.hint}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => requireLogin(() => void handleSubmit())}
+                    disabled={!canSubmit}
+                  >
+                    {submitting ? '回写中…' : '提交复习'}
+                  </button>
+                  <span className="text-hint text-muted">
+                    {score === null ? '先选一个自评档位，再提交' : '提交后这条会从今日列表移走'}
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+interface CompletedCardProps {
+  review: DueReview
+  outcome: ReviewOutcome
+  onRetest: () => void
+}
+
+/** 完成后的结论卡：掌握度前后对比 + 档位变化 + 再测一次 */
+function CompletedCard({ review, outcome, onRetest }: CompletedCardProps) {
+  const beforeBand = masteryBand(outcome.masteryBefore)
+  const afterBand = masteryBand(outcome.masteryAfter)
+  const changed = afterBand !== beforeBand
+
+  return (
+    <article className="card-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-subtitle font-semibold text-ink">{outcome.knowledgePointName}</h3>
+        <span className="text-hint text-muted">{review.subject}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-body text-ink">
+        <span className="inline-flex items-center gap-1.5">
+          <i className={`h-2.5 w-2.5 rounded-full ${MASTERY_BAND_DOT[beforeBand]}`} />
+          {outcome.masteryBefore}
+        </span>
+        <span className="text-muted">→</span>
+        <span className="inline-flex items-center gap-1.5 font-semibold">
+          <i className={`h-2.5 w-2.5 rounded-full ${MASTERY_BAND_DOT[afterBand]}`} />
+          {outcome.masteryAfter}
+        </span>
+        <span className="text-hint text-muted">
+          {MASTERY_BAND_LABEL[beforeBand]}
+          {changed ? ` → ${MASTERY_BAND_LABEL[afterBand]}` : '（档位未变）'}
+        </span>
+        <span
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-hint font-semibold text-white"
+          style={{ backgroundColor: MASTERY_BAND_HEX[afterBand] }}
+          aria-label={`这个知识点现在是 ${MASTERY_BAND_LABEL[afterBand]}`}
+        >
+          {outcome.masteryAfter}
+        </span>
+      </div>
+      <p className="mt-2 text-hint text-muted">
+        已回写 · 错题 {outcome.mistakesCount} 道 · 下次复习 {outcome.nextReviewAt.slice(0, 10)}
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" className="btn-ghost" onClick={onRetest}>
+          再测一次
+        </button>
+        <Link to="/" className="btn-ghost">
+          去图谱看节点变色
+        </Link>
+      </div>
+    </article>
+  )
+}
+
+export default function ReviewPage() {
+  const { user, ready } = useAuthState()
+  const isGuest = ready && user === null
+  const [listState, setListState] = useState<AsyncState<DueReview[]>>({ status: 'loading' })
+  const [pointsState, setPointsState] = useState<AsyncState<KnowledgePointNode[]>>({ status: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+  const [expandedId, setExpandedId] = useState<number | null>(null)
+  /** 「再测一次」的条目：重新出题而不是复用上次题目 */
+  const [refreshIds, setRefreshIds] = useState<number[]>([])
+  const [completed, setCompleted] = useState<{ review: DueReview; outcome: ReviewOutcome }[]>([])
+
+  useEffect(() => {
+    if (!ready) return
+    if (isGuest) {
+      setListState({ status: 'success', data: [] })
+      setPointsState({ status: 'success', data: [] })
+      return
+    }
+
+    let alive = true
+    setListState({ status: 'loading' })
+    setPointsState({ status: 'loading' })
+
+    void (async () => {
+      try {
+        const data = await listDueReviews()
+        if (alive) setListState({ status: 'success', data })
+      } catch (error) {
+        if (alive) {
+          setListState({
+            status: 'error',
+            message: error instanceof Error ? error.message : '读取今日复习失败',
+          })
+        }
+      }
+    })()
+
+    void (async () => {
+      try {
+        const data = await fetchKnowledgePoints()
+        if (alive) setPointsState({ status: 'success', data })
+      } catch (error) {
+        if (alive) {
+          setPointsState({
+            status: 'error',
+            message: error instanceof Error ? error.message : '读取知识点失败',
+          })
+        }
+      }
+    })()
+
+    return () => {
+      alive = false
+    }
+  }, [attempt, isGuest, ready, user?.id])
+
+  const reload = useCallback(() => setAttempt((value) => value + 1), [])
+
+  const handleCompleted = useCallback((review: DueReview, outcome: ReviewOutcome) => {
+    setListState((previous) =>
+      previous.status === 'success'
+        ? { status: 'success', data: previous.data.filter((item) => item.id !== review.id) }
+        : previous,
+    )
+    setCompleted((previous) => [{ review, outcome }, ...previous])
+    setExpandedId(null)
+  }, [])
+
+  /** 再测一次：把这条放回今日列表并重新出题，完成后仍会从列表移走 */
+  const handleRetest = useCallback((review: DueReview) => {
+    setCompleted((previous) => previous.filter((item) => item.review.id !== review.id))
+    setRefreshIds((previous) => (previous.includes(review.id) ? previous : [...previous, review.id]))
+    setListState((previous) =>
+      previous.status === 'success'
+        ? { status: 'success', data: [review, ...previous.data] }
+        : previous,
+    )
+    setExpandedId(review.id)
+  }, [])
+
+  // 空状态要说清楚下一次是哪天，否则「今天没有」会被当成功能坏了
+  const upcomingText = (() => {
+    if (pointsState.status !== 'success') return null
+    const today = todayText()
+    const upcoming = pointsState.data
+      .filter((point) => point.nextReviewAt !== null && point.nextReviewAt.slice(0, 10) > today)
+      .sort((left, right) => (left.nextReviewAt ?? '').localeCompare(right.nextReviewAt ?? ''))
+    return formatMonthDay(upcoming[0]?.nextReviewAt ?? null)
+  })()
+
+  const headerActions = listState.status === 'success' ? (
+    <span className="text-hint text-muted">今日待复习 {listState.data.length} 条</span>
+  ) : null
+
+  return (
+    <PageShell
+      title="今日复习"
+      description="到期知识点按掌握度从低到高排；先作答，再自评，评分会直接回写掌握度与下次复习日。"
+      backTo={{ to: '/', label: '返回知识图谱' }}
+      scene="none"
+      actions={headerActions}
+    >
+      {listState.status === 'loading' ? (
+        <section className="card-surface p-6">
+          <LoadingLines text="正在读取今天到期的知识点…" />
+        </section>
+      ) : null}
+
+      {listState.status === 'error' ? (
+        <section className="card-surface flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+          <p className="text-subtitle font-semibold text-ink">今日复习读取失败</p>
+          <p className="max-w-[460px] text-body text-muted">{listState.message}</p>
+          <p className="max-w-[460px] text-hint text-muted">
+            已到期的知识点还在本地数据库里，重试一次即可；不需要重新录题。
+          </p>
+          <button type="button" className="btn-primary" onClick={reload}>
+            重试
+          </button>
+        </section>
+      ) : null}
+
+      {isGuest ? (
+        <section className="card-surface flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+          <h2 className="text-subtitle font-semibold text-ink">登录后查看今日复习</h2>
+          <p className="max-w-[460px] text-body text-muted">
+            游客可以逛逛界面，但复习排期只归属于登录账号；这里不会展示 demo 或其他账号的数据。
+          </p>
+          <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>
+            登录/注册
+          </button>
+        </section>
+      ) : null}
+
+      {!isGuest && listState.status === 'success' && listState.data.length === 0 ? (
+        <section className="card-surface flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+          <h2 className="text-subtitle font-semibold text-ink">
+            {upcomingText ? `今天没有要复习的，下次复习是 ${upcomingText}` : '今天没有要复习的'}
+          </h2>
+          <p className="max-w-[520px] text-body text-muted">
+            {upcomingText
+              ? '只有到期（今天及以前）的知识点才会出现在这里。复习日期由遗忘曲线按掌握度和复习轮次算出，掌握得稳就往后推。'
+              : '复习日期由遗忘曲线按掌握度和复习轮次算出。导入笔记或记一道错题并完成一次诊断后，这里才会排上第一轮复习。'}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+            <Link to="/mistakes/new" className="btn-primary">
+              记一道错题
+            </Link>
+            <Link to="/cards" className="btn-ghost">
+              看看知识卡
+            </Link>
+          </div>
+        </section>
+      ) : null}
+
+      {!isGuest && listState.status === 'success' && listState.data.length > 0 ? (
+        <div className="space-y-3">
+          {listState.data.map((review) => (
+            <ReviewItem
+              key={`${review.id}-${refreshIds.includes(review.id) ? 'refresh' : 'keep'}`}
+              review={review}
+              expanded={expandedId === review.id}
+              refreshQuiz={refreshIds.includes(review.id)}
+              onToggle={() => setExpandedId((previous) => (previous === review.id ? null : review.id))}
+              onCompleted={(outcome) => handleCompleted(review, outcome)}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {completed.length > 0 ? (
+        <section className="mt-6 space-y-3">
+          <h2 className="text-subtitle font-semibold text-ink">本次已完成</h2>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {completed.map((entry) => (
+              <CompletedCard
+                key={`${entry.review.id}-completed`}
+                review={entry.review}
+                outcome={entry.outcome}
+                onRetest={() => handleRetest(entry.review)}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </PageShell>
+  )
+}

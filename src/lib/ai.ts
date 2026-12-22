@@ -117,6 +117,23 @@ export async function describeImageWithQwen({
   }
 }
 
+/**
+ * B 站搜索词推荐：只负责给词，拼链接与打开浏览器由前端做。
+ * 失败时抛 AiError，调用方用知识点名兜底，保证按钮永远可点。
+ */
+export async function recommendSearchWords(knowledgeName: string, subject: string): Promise<string[]> {
+  assertRuntime()
+  try {
+    const words = await invoke<string[]>('recommend_search_words', {
+      knowledgeName,
+      subject,
+    })
+    return words.map((word) => word.trim()).filter((word) => word.length > 0)
+  } catch (error) {
+    throw toAiError(error)
+  }
+}
+
 /** 便于界面按类型分支：失败是否值得让用户点重试 */
 export function isRetryable(error: unknown): boolean {
   return error instanceof AiError ? error.retryable : false

@@ -19,6 +19,8 @@ pub struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // B 站跳转：前端用 @tauri-apps/plugin-shell 的 open 打开搜索页
+        .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             // 先把 .env 读进进程环境（已有环境变量优先），再打开数据库
             ai::load_env(app.handle());
@@ -51,7 +53,13 @@ pub fn run() {
             commands::diagnoses::submit_review,
             commands::settings::get_api_key_status,
             commands::settings::save_api_keys,
-            commands::settings::test_deepseek_connection
+            commands::settings::test_deepseek_connection,
+            commands::auth::register,
+            commands::auth::login,
+            commands::auth::get_current_user,
+            commands::auth::logout,
+            commands::diagnoses::list_due_reviews,
+            commands::ai::recommend_search_words
         ])
         .run(tauri::generate_context!())
         .expect("知脉启动失败");

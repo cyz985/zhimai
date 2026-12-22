@@ -202,6 +202,18 @@ export interface ReviewOutcome {
   mistakesCount: number
 }
 
+/** 与 Rust 侧 db::knowledge::DueReview 一一对应：今日到期的知识点，自测题取最近一条诊断 */
+export interface DueReview {
+  id: number
+  name: string
+  subject: string
+  mastery: number
+  reviewLevel: number
+  nextReviewAt: string
+  mistakesCount: number
+  quiz: QuizItem[]
+}
+
 /** 与 Rust 侧 ai::structure::NoteCardDraft 一一对应：只生成草稿，不入库 */
 export interface NoteCardDraft {
   name: string

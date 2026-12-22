@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { isTauriRuntime } from './db'
 import type {
   DiagnosisRecord,
+  DueReview,
   ExplanationDraft,
   KnowledgePrescription,
   MistakeContext,
@@ -70,6 +71,16 @@ export async function saveDiagnosis(request: SaveDiagnosisRequest): Promise<Diag
   assertRuntime()
   try {
     return await invoke<DiagnosisRecord>('save_diagnosis', { request })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 今日待复习：后端按到期日与掌握度排序，最多一屏 */
+export async function listDueReviews(): Promise<DueReview[]> {
+  assertRuntime()
+  try {
+    return await invoke<DueReview[]>('list_due_reviews')
   } catch (error) {
     throw new Error(toMessage(error))
   }

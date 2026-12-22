@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import CoverOverlay from './components/cover/CoverOverlay'
+import { openAuthDialog, refreshCurrentUser, useAuthState } from './lib/auth'
 import { isTauriRuntime } from './lib/db'
 import { fetchApiKeyStatus } from './lib/settings'
+import AuthPage from './pages/AuthPage'
 import CardListPage from './pages/CardListPage'
 import GraphPage from './pages/GraphPage'
 import MistakeDiagnosePage from './pages/MistakeDiagnosePage'
 import MistakeNewPage from './pages/MistakeNewPage'
 import NoteImportPage from './pages/NoteImportPage'
+import ReviewPage from './pages/ReviewPage'
 import SettingsPage from './pages/SettingsPage'
 
 const COVER_KEY = 'zhimai:cover-played'
@@ -53,6 +56,19 @@ function FirstRunKeyGuide() {
 
 export default function App() {
   const [coverVisible, setCoverVisible] = useState(shouldPlayCover)
+  const { user, ready, dialogOpen } = useAuthState()
+  const autoPrompted = useRef(false)
+
+  useEffect(() => {
+    void refreshCurrentUser()
+  }, [])
+
+  // 每次启动最多自动弹一次；关闭后保持游客浏览，不在路由切换时反复弹出
+  useEffect(() => {
+    if (!ready || user || coverVisible || autoPrompted.current) return
+    autoPrompted.current = true
+    if (!dialogOpen) openAuthDialog()
+  }, [coverVisible, dialogOpen, ready, user])
 
   // 播完或被跳过都记为已播放，下次启动直接进图谱
   const dismissCover = useCallback(() => {
@@ -73,9 +89,11 @@ export default function App() {
         <Route path="/notes/import" element={<NoteImportPage />} />
         <Route path="/mistakes/new" element={<MistakeNewPage />} />
         <Route path="/mistakes/:id/diagnose" element={<MistakeDiagnosePage />} />
+        <Route path="/review" element={<ReviewPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {dialogOpen ? <AuthPage /> : null}
       {coverVisible ? <CoverOverlay onDone={dismissCover} /> : null}
     </>
   )

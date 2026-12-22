@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchKnowledgePrescription } from '../../lib/diagnoses'
+import { recommendSearchWords } from '../../lib/ai'
+import { bilibiliSearchUrl, openInBrowser } from '../../lib/shell'
 import { MASTERY_BAND_HEX, MASTERY_BAND_LABEL, masteryBand } from '../../lib/constants'
 import type { AsyncState, KnowledgePointNode, KnowledgePrescription, MasteryHistoryPoint } from '../../lib/types'
 
@@ -54,6 +56,111 @@ function MasteryTrajectory({ history }: { history: MasteryHistoryPoint[] }) {
       <p className="text-hint text-muted">
         {history.length === 1 ? '还没有复习回写，完成一次复习后会出现新的轨迹点。' : `已记录 ${history.length - 1} 次掌握度变化。`}
       </p>
+    </div>
+  )
+}
+
+/**
+ * 看讲解：点了才请 AI 给 2~3 个 B 站搜索词，再用系统默认浏览器打开搜索结果。
+ * AI 失败时用知识点名兜底，这里的词按钮永远可点。
+ */
+function ExplainLinks({ name, subject }: { name: string; subject: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const [words, setWords] = useState<string[]>([])
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [openError, setOpenError] = useState('')
+
+  const loadWords = useCallback(async () => {
+    setLoading(true)
+    setFailed(false)
+    setOpenError('')
+    try {
+      const recommended = await recommendSearchWords(name, subject)
+      if (recommended.length === 0) throw new Error('没有拿到可用搜索词')
+      setWords(recommended)
+    } catch {
+      // 兜底：AI 不可用也给出一个能跳的词，不让按钮变成死的
+      setFailed(true)
+      setWords([name])
+    } finally {
+      setLoading(false)
+    }
+  }, [name, subject])
+
+  const handleToggle = () => {
+    if (expanded) {
+      setExpanded(false)
+      return
+    }
+    setExpanded(true)
+    if (words.length === 0) void loadWords()
+  }
+
+  const handleOpen = async (word: string) => {
+    setOpenError('')
+    try {
+      await openInBrowser(bilibiliSearchUrl(word))
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : '打开浏览器失败，请检查系统默认浏览器设置')
+    }
+  }
+
+  return (
+    <div className="border-t border-primary/15 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-hint text-muted">还想听人讲？去 B 站找一节</span>
+        <button type="button" className="btn-ghost px-3 py-1.5 text-hint" onClick={handleToggle} aria-expanded={expanded}>
+          {expanded ? '收起' : '看讲解'}
+        </button>
+      </div>
+
+      {expanded ? (
+        <div className="mt-2 space-y-2">
+          {loading ? (
+            <p className="flex items-center gap-2 text-hint text-muted" role="status" aria-live="polite">
+              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary/25 border-t-primary" aria-hidden="true" />
+              正在按这个知识点找 B 站搜索词…
+            </p>
+          ) : null}
+
+          {!loading && failed ? (
+            <button type="button" className="text-hint text-clay hover:underline" onClick={() => void loadWords()}>
+              推荐失败，点击重试
+            </button>
+          ) : null}
+
+          {!loading && words.length > 0 ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {words.map((word) => (
+                  <button
+                    key={word}
+                    type="button"
+                    className="btn-ghost max-w-[200px] px-3 py-1.5 text-hint"
+                    onClick={() => void handleOpen(word)}
+                    title={`在 B 站搜索：${word}`}
+                  >
+                    <span className="truncate">{word}</span>
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                ))}
+              </div>
+              <p className="text-hint text-muted">
+                {failed
+                  ? 'AI 推荐暂时不可用，先用知识点名搜索；点上面的词会用系统默认浏览器打开 B 站。'
+                  : '点任意词，会用系统默认浏览器打开 B 站的搜索结果。'}
+              </p>
+            </>
+          ) : null}
+
+          {openError ? (
+            <p className="text-hint text-mastery-red" role="alert">
+              {openError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -128,6 +235,7 @@ function PrescriptionContent({ data }: { data: KnowledgePrescription }) {
             ) : (
               <Link to="/mistakes/new" className="btn-primary mt-1 w-full justify-center">记录第一道错题</Link>
             )}
+            <ExplainLinks name={data.name} subject={data.subject} />
           </div>
         </section>
 

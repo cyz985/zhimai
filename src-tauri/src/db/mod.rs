@@ -11,6 +11,7 @@ pub mod diagnoses;
 pub mod knowledge;
 pub mod mastery;
 pub mod mistakes;
+pub mod users;
 
 const DB_FILE_NAME: &str = "zhimai.db";
 /// 数据目录固定在 D 盘：不占用 C 盘，也不随应用卸载或重装丢失。
@@ -20,6 +21,11 @@ const MIGRATION_001: &str = include_str!("../../migrations/001_init.sql");
 const MIGRATION_002: &str = include_str!("../../migrations/002_source_label.sql");
 const MIGRATION_003: &str = include_str!("../../migrations/003_diagnosis_detail.sql");
 const MIGRATION_004: &str = include_str!("../../migrations/004_subject.sql");
+const MIGRATION_005: &str = include_str!("../../migrations/005_user_scope.sql");
+
+/// v3 多用户地基的初始归属用户：后面做登录页时直接复用这组账号
+const DEMO_USERNAME: &str = "demo";
+const DEMO_PASSWORD: &str = "demo123";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,11 +126,28 @@ fn migrate(connection: &mut Connection) -> Result<(), AppError> {
     apply_migration(connection, 2, MIGRATION_002)?;
     apply_migration(connection, 3, MIGRATION_003)?;
     apply_migration(connection, 4, MIGRATION_004)?;
+    // 版本 5 建完归属列后，同一事务内预置 demo 账号并把现有数据回填给它
+    apply_migration_with(connection, 5, MIGRATION_005, seed_demo_user)?;
     Ok(())
 }
 
 /// 幂等执行单个迁移：已记录的版本直接跳过，保证重启不会重复重建表
 fn apply_migration(connection: &mut Connection, version: i64, sql: &str) -> Result<(), AppError> {
+    apply_migration_with(connection, version, sql, |_| Ok(()))
+}
+
+/// 迁移 + 同事务内的可选数据初始化。
+/// 版本 5 必须「建列」和「回填归属」同生共死：否则一旦中途失败，
+/// 列已加好、版本已记录，现有数据会永久留在 owner_user_id = 0。
+fn apply_migration_with<F>(
+    connection: &mut Connection,
+    version: i64,
+    sql: &str,
+    seed: F,
+) -> Result<(), AppError>
+where
+    F: FnOnce(&rusqlite::Transaction) -> Result<(), AppError>,
+{
     let applied: i64 = connection.query_row(
         "SELECT COUNT(*) FROM _migrations WHERE version = ?1",
         [version],
@@ -136,11 +159,40 @@ fn apply_migration(connection: &mut Connection, version: i64, sql: &str) -> Resu
 
     let transaction = connection.transaction()?;
     transaction.execute_batch(sql)?;
+    seed(&transaction)?;
     transaction.execute(
         "INSERT INTO _migrations (version, applied_at) VALUES (?1, ?2)",
         params![version, Utc::now().to_rfc3339()],
     )?;
     transaction.commit()?;
+    Ok(())
+}
+
+/// 预置 demo 账号，并把三张业务表里尚未归属（owner_user_id = 0）的行划给它。
+/// 只在迁移版本 5 首次执行时跑一次，重启不会重复写。
+fn seed_demo_user(transaction: &rusqlite::Transaction) -> Result<(), AppError> {
+    let existing: i64 =
+        transaction.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?;
+    if existing > 0 {
+        return Ok(());
+    }
+
+    transaction.execute(
+        "INSERT INTO users (username, password_hash, created_at) VALUES (?1, ?2, ?3)",
+        params![
+            DEMO_USERNAME,
+            users::hash_password(DEMO_PASSWORD),
+            Utc::now().to_rfc3339()
+        ],
+    )?;
+    let demo_id = transaction.last_insert_rowid();
+
+    for table in ["knowledge_points", "mistakes", "diagnoses"] {
+        transaction.execute(
+            &format!("UPDATE {table} SET owner_user_id = ?1 WHERE owner_user_id = 0"),
+            params![demo_id],
+        )?;
+    }
     Ok(())
 }
 
@@ -217,8 +269,8 @@ mod tests {
         let version: i64 = connection
             .query_row("SELECT MAX(version) FROM _migrations", [], |row| row.get(0))
             .expect("读取版本");
-        // 老库升级后会一路补到最新版本（004 补学科字段）
-        assert_eq!(version, 4);
+        // 老库升级后会一路补到最新版本（004 补学科字段，005 补 users 与归属列）
+        assert_eq!(version, 5);
     }
 
     #[test]
@@ -242,7 +294,7 @@ mod tests {
             prerequisites: vec![],
         }];
 
-        let outcome = knowledge::create_cards(&mut connection, cards).expect("写入知识卡");
+        let outcome = knowledge::create_cards(&mut connection, Some(1), cards).expect("写入知识卡");
         assert_eq!(outcome.created.len(), 1);
         assert_eq!(outcome.created[0].mastery, 50);
         assert_eq!(outcome.total, 1);

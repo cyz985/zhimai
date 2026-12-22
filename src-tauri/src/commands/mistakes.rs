@@ -1,6 +1,7 @@
 use tauri::State;
 
 use crate::ai::matching::{self, MistakeMatchResult, MISTAKE_OCR_PROMPT};
+use crate::commands::auth::get_current_user_id;
 use crate::db::knowledge;
 use crate::db::mistakes::{self, ConfirmMistakeOutcome, ConfirmMistakeRequest, MistakeRecord};
 use crate::error::AppError;
@@ -31,7 +32,7 @@ pub async fn ai_match_mistake(
             .db
             .lock()
             .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
-        knowledge::list_points(&connection)?
+        knowledge::list_points(&connection, get_current_user_id())?
     };
     matching::match_mistake(&text, &points).await
 }
@@ -46,7 +47,7 @@ pub fn confirm_mistake(
         .db
         .lock()
         .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
-    mistakes::confirm_mistake(&mut connection, request)
+    mistakes::confirm_mistake(&mut connection, get_current_user_id(), request)
 }
 
 /// 最近错题记录，含挂载知识点、置信度、理由、错因和时间。
@@ -56,5 +57,5 @@ pub fn list_mistakes(state: State<'_, AppState>) -> Result<Vec<MistakeRecord>, A
         .db
         .lock()
         .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
-    mistakes::list_mistakes(&connection)
+    mistakes::list_mistakes(&connection, get_current_user_id())
 }

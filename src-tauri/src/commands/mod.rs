@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod auth;
 pub mod diagnoses;
 pub mod knowledge;
 pub mod mistakes;

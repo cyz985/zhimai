@@ -6,6 +6,7 @@ import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
 import { AiError, chatWithDeepSeek, describeImageWithQwen } from '../lib/ai'
+import { requireLogin } from '../lib/auth'
 import { MAX_KNOWLEDGE_POINTS } from '../lib/constants'
 import { readDraft, writeDraft } from '../lib/draft-store'
 import { createKnowledgeCards, structureNote } from '../lib/knowledge'
@@ -284,7 +285,7 @@ export default function NoteImportPage() {
           <button
             type="button"
             className="btn-primary mt-4 w-full justify-center"
-            onClick={() => void handleGenerate()}
+            onClick={() => requireLogin(() => void handleGenerate())}
             disabled={!canGenerate}
           >
             {generate.status === 'loading' ? '正在生成…' : '生成知识卡'}
@@ -354,7 +355,7 @@ export default function NoteImportPage() {
             <button
               type="button"
               className="btn-ghost mt-3"
-              onClick={() => void handleGenerate()}
+              onClick={() => requireLogin(() => void handleGenerate())}
               disabled={!canGenerate}
             >
               重新生成
@@ -368,7 +369,7 @@ export default function NoteImportPage() {
             <button
               type="button"
               className="btn-ghost mt-3"
-              onClick={() => void handleGenerate()}
+              onClick={() => requireLogin(() => void handleGenerate())}
               disabled={!canGenerate}
             >
               重试
@@ -404,7 +405,7 @@ export default function NoteImportPage() {
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => void handleConfirm()}
+                  onClick={() => requireLogin(() => void handleConfirm())}
                   disabled={saving}
                 >
                   {saving ? '写入中…' : `确认入库（${generate.entries.length}）`}
