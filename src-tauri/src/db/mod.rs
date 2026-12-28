@@ -11,6 +11,7 @@ pub mod diagnoses;
 pub mod knowledge;
 pub mod mastery;
 pub mod mistakes;
+pub mod sync;
 pub mod users;
 
 const DB_FILE_NAME: &str = "zhimai.db";

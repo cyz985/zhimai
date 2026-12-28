@@ -9,7 +9,7 @@ edition = "2021"
 name = "zhimai_lib"
 # 桌面端只需要 rlib：cdylib/staticlib 仅移动端打包需要，
 # 且 GNU ld 在导出符号过多时会报 export ordinal too large
-crate-type = ["rlib"]
+crate-type = ["rlib", "cdylib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -22,7 +22,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = "0.4"
 thiserror = "2"
 # 所有模型请求都在 Rust 侧发出，密钥不进前端
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["time"] }
 # 启动时把 .env 读进进程环境变量；已存在的环境变量优先，不会覆盖
 dotenvy = "0.15"

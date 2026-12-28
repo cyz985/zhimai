@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod db;
 mod error;
+mod sync_hub;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -33,6 +34,15 @@ pub fn run() {
                 db: Mutex::new(connection),
                 db_path,
             });
+            // 同步中枢：电脑端缓存快照并对外提供接口，手机端只做客户端
+            let code = sync_hub::load_or_create_code()?;
+            let hub = std::sync::Arc::new(sync_hub::SyncHub::new(code));
+            #[cfg(not(target_os = "android"))]
+            {
+                sync_hub::spawn_server(hub.clone());
+                sync_hub::spawn_beacon();
+            }
+            app.manage(hub);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -70,7 +80,13 @@ pub fn run() {
             commands::auth::get_current_user,
             commands::auth::logout,
             commands::diagnoses::list_due_reviews,
-            commands::ai::recommend_search_words
+            commands::ai::recommend_search_words,
+            commands::sync::export_backup,
+            commands::sync::import_backup,
+            commands::sync::sync_role,
+            commands::sync::sync_negotiate_local,
+            commands::sync::sync_discover_host,
+            commands::sync::sync_push_remote
         ])
         .run(tauri::generate_context!())
         .expect("知脉启动失败");

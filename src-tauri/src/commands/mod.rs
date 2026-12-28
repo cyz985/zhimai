@@ -4,6 +4,7 @@ pub mod diagnoses;
 pub mod knowledge;
 pub mod mistakes;
 pub mod settings;
+pub mod sync;
 
 use tauri::State;
 

@@ -4,6 +4,21 @@ import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
 import AccountStatus from '../components/layout/AccountStatus'
 import { fetchApiKeyStatus, saveApiKeys, testDeepSeekKey } from '../lib/settings'
+import {
+  SYNC_DONE_KEY,
+  applySnapshot,
+  buildLocalSnapshot,
+  clearSyncCode,
+  discoverHost,
+  getSyncRole,
+  negotiateLocal,
+  pushRemote,
+  saveSyncBase,
+  saveSyncCode,
+  storedSyncCode,
+  syncBaseHash,
+} from '../lib/sync'
+import type { SyncReply, SyncRole } from '../lib/sync'
 import type { ApiKeyStatus, AsyncState, KeySource } from '../lib/types'
 
 const SOURCE_STYLE = {
@@ -125,6 +140,10 @@ export default function SettingsPage({
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [toast, setToast] = useState<{ tone: ToastTone; message: string } | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [role, setRole] = useState<SyncRole | null>(null)
+  const [codeInput, setCodeInput] = useState('')
+  const [askingCode, setAskingCode] = useState(false)
 
   const closeToast = useCallback(() => setToast(null), [])
 
@@ -143,6 +162,27 @@ export default function SettingsPage({
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // 同步角色与「同步完成」提示：读取失败就当作浏览器预览，不显示同步码
+  useEffect(() => {
+    let active = true
+    getSyncRole()
+      .then((next) => {
+        if (active) setRole(next)
+      })
+      .catch(() => {})
+    try {
+      if (window.sessionStorage.getItem(SYNC_DONE_KEY) === '1') {
+        window.sessionStorage.removeItem(SYNC_DONE_KEY)
+        setToast({ tone: 'success', message: '已同步，请重新登录' })
+      }
+    } catch {
+      // 隐私模式下读不到 sessionStorage：不提示
+    }
+    return () => {
+      active = false
+    }
+  }, [])
 
   const current = status.status === 'success' ? status.data : null
   const dirty = deepseekKey.trim().length > 0 || siliconflowKey.trim().length > 0
@@ -190,6 +230,78 @@ export default function SettingsPage({
     } finally {
       setTesting(false)
     }
+  }
+
+  /** 同步结果落地：被覆盖就重载页面，其余只记基线并提示 */
+  const finishSync = async (reply: SyncReply, localHash: string) => {
+    if (reply.action === 'downloaded') {
+      await applySnapshot(reply.snapshot ?? '')
+      saveSyncBase(reply.serverHash)
+      try {
+        window.sessionStorage.setItem(SYNC_DONE_KEY, '1')
+      } catch {
+        // 记不住标记只会少一次提示
+      }
+      window.location.reload()
+      return
+    }
+    saveSyncBase(reply.serverHash || localHash)
+    setToast({ tone: 'success', message: '已同步' })
+  }
+
+  const handleSync = async (deviceCode?: string) => {
+    if (syncing) return
+    if (role?.role === 'client' && !deviceCode && !storedSyncCode()) {
+      setAskingCode(true)
+      return
+    }
+    setSyncing(true)
+    try {
+      if (role?.role === 'client') {
+        const host = await discoverHost()
+        const snap = await buildLocalSnapshot()
+        const reply = await pushRemote({
+          host,
+          code: deviceCode ?? storedSyncCode() ?? '',
+          contentHash: snap.hash,
+          baseHash: syncBaseHash(),
+          isEmpty: snap.isEmpty,
+          snapshot: snap.text,
+        })
+        await finishSync(reply, snap.hash)
+      } else {
+        const snap = await buildLocalSnapshot()
+        const reply = await negotiateLocal({
+          contentHash: snap.hash,
+          baseHash: syncBaseHash(),
+          isEmpty: snap.isEmpty,
+          snapshot: snap.text,
+        })
+        await finishSync(reply, snap.hash)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '同步失败'
+      setToast({ tone: 'error', message })
+      // 同步码不对就清掉本地那份，让用户重新输入
+      if (message.includes('同步码')) {
+        clearSyncCode()
+        setAskingCode(true)
+      }
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const confirmCode = () => {
+    const next = codeInput.trim()
+    if (!/^\d{6}$/.test(next)) {
+      setToast({ tone: 'error', message: '请输入 6 位数字' })
+      return
+    }
+    saveSyncCode(next)
+    setCodeInput('')
+    setAskingCode(false)
+    void handleSync(next)
   }
 
   return (
@@ -286,6 +398,40 @@ export default function SettingsPage({
               {reducedMotion ? '已减少动效' : '减少动效'}
             </button>
           </div>
+        </section>
+
+        <section className="card-surface p-6">
+          <h2 className="text-subtitle font-semibold">数据同步</h2>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-body text-ink">点击同步桌面端/移动端数据</span>
+            <button type="button" className="btn-primary" onClick={() => void handleSync()} disabled={syncing}>
+              {syncing ? '同步中…' : '同步'}
+            </button>
+          </div>
+          {askingCode ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <input
+                inputMode="numeric"
+                maxLength={6}
+                value={codeInput}
+                placeholder="输入电脑上的 6 位同步码"
+                onChange={(event) => setCodeInput(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                autoComplete="off"
+                className="min-w-0 flex-1 rounded-lg border border-line bg-canvas/60 px-3.5 py-2.5 font-mono text-body text-ink placeholder:font-sans placeholder:text-muted/70"
+              />
+              <button type="button" className="btn-ghost shrink-0" onClick={confirmCode}>
+                确定
+              </button>
+            </div>
+          ) : null}
+          {role?.role === 'host' && role.code ? (
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/60 pt-3">
+              <span className="text-body text-ink">同步码</span>
+              <span className="font-mono text-title font-semibold tracking-[0.3em] text-primary-dark">
+                {role.code}
+              </span>
+            </div>
+          ) : null}
         </section>
       </div>
 

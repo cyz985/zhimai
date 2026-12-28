@@ -24,6 +24,9 @@ pub struct StoredConfig {
     /// 只存 id，密码哈希在 users 表，登录态不写数据库。
     #[serde(default, rename = "current_user")]
     pub current_user: Option<i64>,
+    /// 局域网同步码：6 位数字，首次启动生成后长期固定，只有电脑端展示给手机。
+    #[serde(default, rename = "syncCode")]
+    pub sync_code: Option<String>,
 }
 
 /// Key 的实际来源：设置页要告诉用户「当前生效的是哪一份」，避免改了 .env 却不生效的困惑。
@@ -148,6 +151,7 @@ mod tests {
             deepseek_api_key: Some("  sk-deep  ".to_string()),
             siliconflow_api_key: Some("   ".to_string()),
             current_user: None,
+            sync_code: None,
         };
         assert_eq!(
             stored_key(&config, "DEEPSEEK_API_KEY"),

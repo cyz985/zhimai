@@ -544,7 +544,7 @@ mod tests {
             .execute(
                 "INSERT INTO knowledge_points \
                  (name, summary, source, prerequisite_id, related_ids, created_at, updated_at, owner_user_id) \
-                 VALUES (?1, '核心要点', 'note', ?2, ?3, '2026-01-01', '2026-01-01', 1)",
+                 VALUES (?1, '核心要点', '笔记生成', ?2, ?3, '2026-01-01', '2026-01-01', 1)",
                 params![name, prerequisite_id, related_ids],
             )
             .expect("写入测试知识点");
