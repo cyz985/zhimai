@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import PageShell from '../components/layout/PageShell'
 import { openAuthDialog, requireLogin, useAuthState } from '../lib/auth'
-import { MASTERY_BAND_DOT, MASTERY_BAND_HEX, MASTERY_BAND_LABEL, masteryBand } from '../lib/constants'
+import { MASTERY_BAND_DOT, MASTERY_BAND_HEX, MASTERY_BAND_LABEL, isUnassessed, masteryBand } from '../lib/constants'
 import {
   fetchKnowledgePrescription,
   generateReviewPlan,
@@ -88,11 +88,15 @@ function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => voi
 }
 
 function MasteryDot({ mastery }: { mastery: number }) {
+  const unassessed = isUnassessed(mastery)
   const band = masteryBand(mastery)
   return (
     <span className="inline-flex items-center gap-1.5">
-      <i className={`h-2.5 w-2.5 rounded-full ${MASTERY_BAND_DOT[band]}`} />
-      掌握度 {mastery} · {MASTERY_BAND_LABEL[band]}
+      <i
+        className={`h-2.5 w-2.5 rounded-full${unassessed ? '' : ` ${MASTERY_BAND_DOT[band]}`}`}
+        style={unassessed ? { backgroundColor: '#F4D98A' } : undefined}
+      />
+      {unassessed ? '未测评' : `掌握度 ${mastery} · ${MASTERY_BAND_LABEL[band]}`}
     </span>
   )
 }
@@ -329,6 +333,7 @@ interface CompletedCardProps {
 
 /** 完成后的结论卡：掌握度前后对比 + 档位变化 + 再测一次 */
 function CompletedCard({ review, outcome, onRetest }: CompletedCardProps) {
+  const beforeUnassessed = isUnassessed(outcome.masteryBefore)
   const beforeBand = masteryBand(outcome.masteryBefore)
   const afterBand = masteryBand(outcome.masteryAfter)
   const changed = afterBand !== beforeBand
@@ -341,8 +346,11 @@ function CompletedCard({ review, outcome, onRetest }: CompletedCardProps) {
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-body text-ink">
         <span className="inline-flex items-center gap-1.5">
-          <i className={`h-2.5 w-2.5 rounded-full ${MASTERY_BAND_DOT[beforeBand]}`} />
-          {outcome.masteryBefore}
+          <i
+            className={`h-2.5 w-2.5 rounded-full${beforeUnassessed ? '' : ` ${MASTERY_BAND_DOT[beforeBand]}`}`}
+            style={beforeUnassessed ? { backgroundColor: '#F4D98A' } : undefined}
+          />
+          {beforeUnassessed ? '未测评' : outcome.masteryBefore}
         </span>
         <span className="text-muted">→</span>
         <span className="inline-flex items-center gap-1.5 font-semibold">
@@ -350,8 +358,11 @@ function CompletedCard({ review, outcome, onRetest }: CompletedCardProps) {
           {outcome.masteryAfter}
         </span>
         <span className="text-hint text-muted">
-          {MASTERY_BAND_LABEL[beforeBand]}
-          {changed ? ` → ${MASTERY_BAND_LABEL[afterBand]}` : '（档位未变）'}
+          {beforeUnassessed
+            ? `未测评 → ${MASTERY_BAND_LABEL[afterBand]}`
+            : changed
+              ? `${MASTERY_BAND_LABEL[beforeBand]} → ${MASTERY_BAND_LABEL[afterBand]}`
+              : '（档位未变）'}
         </span>
         <span
           className="inline-flex h-6 w-6 items-center justify-center rounded-full text-hint font-semibold text-white"
@@ -473,8 +484,7 @@ export default function ReviewPage() {
   return (
     <PageShell
       title="今日复习"
-      description="到期知识点按掌握度从低到高排；先作答，再自评，评分会直接回写掌握度与下次复习日。"
-      backTo={{ to: '/', label: '返回知识图谱' }}
+      backTo={{ to: '/', label: '返回知识森林' }}
       scene="none"
       actions={headerActions}
     >

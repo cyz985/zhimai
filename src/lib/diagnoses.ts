@@ -8,6 +8,11 @@ import type {
   MistakeContext,
   ReviewOutcome,
   ReviewPlan,
+  Round2Grade,
+  Round2Prompt,
+  RoundAnswer,
+  RoundGrade,
+  RoundQuestion,
   SaveDiagnosisRequest,
 } from './types'
 
@@ -61,6 +66,74 @@ export async function generateReviewPlan(mistakeId: number): Promise<ReviewPlan>
   assertRuntime()
   try {
     return await invoke<ReviewPlan>('ai_generate_review_plan', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第一轮出题：2 选择 + 2 判断 + 1 简答，答案与讲解随题返回，由组件暂存 */
+export async function generateRound1Quiz(mistakeId: number): Promise<RoundQuestion[]> {
+  assertRuntime()
+  try {
+    return await invoke<RoundQuestion[]>('ai_generate_round1_quiz', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第一轮判分：客观题后端比对，简答按要点命中比例计分 */
+export async function gradeRound1(
+  mistakeId: number,
+  questions: RoundQuestion[],
+  answers: RoundAnswer[],
+): Promise<RoundGrade> {
+  assertRuntime()
+  try {
+    return await invoke<RoundGrade>('ai_grade_round1', { mistakeId, questions, answers })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第二轮题目：固定句式，不调模型 */
+export async function generateRound2Prompt(mistakeId: number): Promise<Round2Prompt> {
+  assertRuntime()
+  try {
+    return await invoke<Round2Prompt>('ai_generate_round2_prompt', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第二轮判分：模型评自述并给出正确解释 */
+export async function gradeRound2(mistakeId: number, userExplanation: string): Promise<Round2Grade> {
+  assertRuntime()
+  try {
+    return await invoke<Round2Grade>('ai_grade_round2', { mistakeId, userExplanation })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第三轮出题：2 道迁移性选择题 */
+export async function generateRound3Quiz(mistakeId: number): Promise<RoundQuestion[]> {
+  assertRuntime()
+  try {
+    return await invoke<RoundQuestion[]>('ai_generate_round3_quiz', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
+/** 第三轮判分：2 对=5，1 对=3，0 对=1 */
+export async function gradeRound3(
+  mistakeId: number,
+  questions: RoundQuestion[],
+  answers: RoundAnswer[],
+): Promise<RoundGrade> {
+  assertRuntime()
+  try {
+    return await invoke<RoundGrade>('ai_grade_round3', { mistakeId, questions, answers })
   } catch (error) {
     throw new Error(toMessage(error))
   }

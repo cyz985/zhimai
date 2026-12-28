@@ -109,6 +109,7 @@
 
 /* ===== 正文主题背景：只在页面根部铺一层浅水彩底，所有内页共用同一套宣纸卡片 ===== */
 .page-scene {
+  min-height: 100vh;
   background-position: center top;
   background-size: cover;
   background-repeat: no-repeat;
@@ -226,6 +227,16 @@
   background-attachment: local;
 }
 
+/* 从养护单跳转到知识卡时，对应卡片短暂高亮 */
+.card-surface {
+  transition: border-color 220ms ease-out, box-shadow 220ms ease-out;
+}
+
+.card-surface.is-focused {
+  border-color: rgba(124, 154, 110, 0.55);
+  box-shadow: 0 0 0 3px rgba(124, 154, 110, 0.16), 0 10px 28px rgba(70, 88, 58, 0.12);
+}
+
 .stats-card {
   transition: transform 180ms ease, box-shadow 180ms ease;
 }
@@ -262,8 +273,8 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding: 0 12px;
-  scrollbar-color: theme(colors.moss) transparent;
-  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  scrollbar-width: none;
 }
 
 .forest-tree-art {
@@ -294,7 +305,6 @@
 }
 
 .forest-leaf-label,
-.forest-mastery-label,
 .forest-subject-label,
 .forest-count-label {
   pointer-events: none;
@@ -309,12 +319,6 @@
   stroke-width: 3px;
   font-size: 12px;
   font-weight: 600;
-}
-
-.forest-mastery-label {
-  fill: theme(colors.muted);
-  stroke-width: 2.5px;
-  font-size: 10px;
 }
 
 .forest-subject-label {
@@ -363,21 +367,26 @@
 
 .prescription-panel {
   position: fixed;
-  top: 0;
-  right: 0;
+  top: 50%;
+  left: 50%;
   z-index: 50;
-  width: min(440px, 100vw);
-  height: 100dvh;
+  width: min(420px, calc(100vw - 32px));
+  height: auto;
+  max-height: min(80dvh, 560px);
+  overflow-y: auto;
   pointer-events: none;
-  transform: translateX(102%);
-  border-left: 1px solid #e3e1db;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.96);
+  border: 1px solid #e3e1db;
+  border-radius: 16px;
   background: #ffffff;
-  box-shadow: -14px 0 36px rgba(31, 36, 34, 0.12);
+  box-shadow: 0 18px 48px rgba(31, 36, 34, 0.18), 0 2px 8px rgba(31, 36, 34, 0.06);
 }
 
 .prescription-panel.is-open {
   pointer-events: auto;
-  transform: translateX(0);
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 @keyframes leaf-grow {
@@ -431,7 +440,7 @@
   .forest-mote-5 { animation-delay: -6s; animation-duration: 13s; }
 
   .prescription-panel {
-    transition: transform 240ms ease-out;
+    transition: opacity 220ms ease-out, transform 220ms ease-out;
   }
 
   .prescription-backdrop {
@@ -478,7 +487,6 @@
 }
 
 .cover-photo,
-.cover-soft,
 .cover-wash {
   position: absolute;
   inset: 0;
@@ -493,12 +501,7 @@
   background-color: #e9ecdc;
 }
 
-/* 轻微虚化层：标题出现时交叉淡入，全程只动 opacity，不跑运行时 filter */
-.cover-soft {
-  opacity: 0;
-  will-change: opacity;
-  transform: translateZ(0);
-}
+/* 轻微虚化层已移除：只保留单层清晰背景图，避免同源两张图叠出重影 */
 
 .cover-glow {
   position: absolute;
@@ -796,10 +799,10 @@
   to { transform: translate3d(360%, 0, 0); }
 }
 
-/* 树冠呼吸：整片背景极轻微放大缩小 + 明暗起伏，像树在缓缓呼吸（只动 transform/opacity） */
+/* 树冠呼吸：单层清晰图上做极轻微缩放 + 明暗起伏（只动 transform/opacity，无叠加层） */
 @keyframes cover-breathe {
-  0%, 100% { transform: translateZ(0) scale(1); opacity: 0.9; }
-  50% { transform: translateZ(0) scale(1.022); opacity: 1; }
+  0%, 100% { transform: translateZ(0) scale(1); opacity: 0.96; }
+  50% { transform: translateZ(0) scale(1.015); opacity: 1; }
 }
 
 @keyframes cover-canopy-wind {
@@ -866,12 +869,6 @@
   10%  { opacity: 0.9; }
   62%  { opacity: 0.9; }
   100% { stroke-dashoffset: 0; opacity: 0; }
-}
-
-/* 背景轻微虚化：随标题出现淡入，停在很浅的强度，保证画面依旧舒服 */
-@keyframes cover-soft-in {
-  from { opacity: 0; }
-  to { opacity: 0.82; }
 }
 
 @keyframes cover-title-write {
@@ -983,11 +980,6 @@
     animation: cover-title-write 560ms cubic-bezier(0.4, 0, 0.25, 1) 1300ms forwards;
   }
 
-  /* 背景虚化跟着标题一起淡入，强度很浅，只为衬托标题 */
-  .cover-soft {
-    animation: cover-soft-in 700ms ease-out 1300ms forwards;
-  }
-
   .cover-subtitle {
     /* 与标题一样预先绘制，正式淡入从 1.95s 开始 */
     opacity: 0.001;
@@ -1008,5 +1000,106 @@
 
   .cover-enter-arrow i:last-child {
     animation: cover-enter-arrow-glow 2600ms ease-in-out 3930ms infinite;
+  }
+}
+
+/* 全局隐藏滚动条：仅隐藏视觉，不改变任何滚动行为 */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar,
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-corner {
+  width: 0;
+  height: 0;
+  background: transparent;
+  border: 0;
+}
+
+/* 第一轮自测题窗格：沿用养护单的居中视觉，只是更宽更高 */
+.review-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  border: 0;
+  background: rgba(31, 36, 34, 0.24);
+  cursor: default;
+}
+
+.review-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 50;
+  width: min(560px, calc(100vw - 32px));
+  height: auto;
+  max-height: min(84dvh, 680px);
+  overflow-y: auto;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.96);
+  border: 1px solid #e3e1db;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 18px 48px rgba(31, 36, 34, 0.18), 0 2px 8px rgba(31, 36, 34, 0.06);
+}
+
+.review-dialog.is-open {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .review-dialog {
+    transition: opacity 220ms ease-out, transform 220ms ease-out;
+  }
+
+  .review-dialog-backdrop {
+    animation: backdrop-in 180ms ease-out both;
+  }
+}
+
+/* 到期复习提醒：右下角，避开 API Key 提示条的 bottom: 24px */
+.review-reminder {
+  position: fixed;
+  right: 24px;
+  bottom: 88px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(420px, calc(100vw - 48px));
+}
+
+/* 复习提醒条改用半透明浅绿：必须用 background 简写覆盖 .card-surface 的渐变 */
+.review-reminder.card-surface {
+  background: rgba(231, 239, 236, 0.65);
+  border: 1px solid rgba(124, 154, 110, 0.30);
+  box-shadow: 0 6px 22px rgba(70, 88, 58, 0.06);
+  backdrop-filter: blur(6px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .review-reminder {
+    animation: reminder-in 180ms ease-out both;
+  }
+}
+
+.motion-reduced .review-reminder {
+  animation: none;
+}
+
+@keyframes reminder-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }

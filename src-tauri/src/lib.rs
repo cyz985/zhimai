@@ -24,7 +24,9 @@ pub fn run() {
         .setup(|app| {
             // 先把 .env 读进进程环境（已有环境变量优先），再打开数据库
             ai::load_env(app.handle());
-            // 数据库文件落在系统应用数据目录，关闭应用后数据仍然保留
+            // 先初始化平台数据目录并复制旧配置，再进行任何数据库或配置读写
+            db::init_data_dir(app.handle())?;
+            config::migrate_legacy_config()?;
             let db_path = db::database_path(app.handle())?;
             let connection = db::open(&db_path)?;
             app.manage(AppState {
@@ -45,10 +47,17 @@ pub fn run() {
             commands::mistakes::ai_match_mistake,
             commands::mistakes::confirm_mistake,
             commands::mistakes::list_mistakes,
+            commands::mistakes::set_mistake_error_type,
             commands::diagnoses::get_mistake_context,
             commands::diagnoses::get_knowledge_prescription,
             commands::diagnoses::ai_generate_explanation,
             commands::diagnoses::ai_generate_review_plan,
+            commands::diagnoses::ai_generate_round1_quiz,
+            commands::diagnoses::ai_grade_round1,
+            commands::diagnoses::ai_generate_round2_prompt,
+            commands::diagnoses::ai_grade_round2,
+            commands::diagnoses::ai_generate_round3_quiz,
+            commands::diagnoses::ai_grade_round3,
             commands::diagnoses::save_diagnosis,
             commands::diagnoses::submit_review,
             commands::settings::get_api_key_status,

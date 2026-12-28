@@ -132,10 +132,7 @@ export default function AuthPage() {
         </form>
 
         <div className="mt-5 border-t border-line pt-4 text-center">
-          <button type="button" className="text-body text-muted transition-colors hover:text-primary" onClick={closeAuthDialog} disabled={busy}>
-            游客浏览
-          </button>
-          <p className="mt-2 text-hint text-muted">游客可以逛逛界面，登录后才能查看和使用自己的数据。</p>
+          <p className="text-hint text-muted">登录进入自己的知识森林</p>
         </div>
       </section>
     </div>

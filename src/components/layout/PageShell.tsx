@@ -9,11 +9,13 @@ interface PageShellProps {
   actions?: ReactNode
   /** 主题背景：不传=与图谱页一致的浅水彩底；mistake=错题页纸页底纹；none=纯色 */
   scene?: 'graph' | 'mistake' | 'none'
+  /** 是否在右上角显示账号状态，默认显示；知识卡页传 false 隐藏 */
+  showAccount?: boolean
   children: ReactNode
 }
 
 /** 内页统一骨架：返回入口 + 标题 + 内容区，不做固定悬浮导航栏 */
-export default function PageShell({ title, description, backTo, actions, scene, children }: PageShellProps) {
+export default function PageShell({ title, description, backTo, actions, scene, showAccount, children }: PageShellProps) {
   const sceneClass = scene === 'mistake'
     ? 'page-scene page-scene-mistake'
     : scene === 'none'
@@ -47,7 +49,7 @@ export default function PageShell({ title, description, backTo, actions, scene, 
             </div>
             <div className="flex flex-wrap items-center justify-end gap-3">
               {actions}
-              <AccountStatus />
+              {showAccount !== false ? <AccountStatus /> : null}
             </div>
           </div>
         </div>

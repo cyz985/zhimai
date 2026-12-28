@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{chat_completion, ChatMessage};
 use crate::error::AppError;
 
-/// 一页笔记最多出 3 张卡：与界面文案一致，也避免一次导入把图谱节点顶到上限
+/// 一页笔记最多出 3 张卡：与界面文案一致，避免单次导入产出过多卡片
 const MAX_CARDS: usize = 3;
 /// 自测题 1-2 道：题目过多会超出卡片阅读范围，产品规格也只要 1-2 道
 const MAX_QUIZ: usize = 2;

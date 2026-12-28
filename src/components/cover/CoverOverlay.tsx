@@ -3,8 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 /** 封面由点击进入：不点就一直停留；点击后先播淡出再进主界面。淡出 500ms，与 CSS cover-leave 一致 */
 const LEAVE_MS = 520
 const COVER_IMAGE = '/assets/森林背景.png'
-/** 预渲染的轻微虚化版本：标题出现时用 opacity 交叉淡入，避免运行时 filter blur 掉帧 */
-const COVER_SOFT_IMAGE = '/assets/森林背景_虚化.jpg'
 /** 用户提供的真实水彩锯齿叶（已抠成透明背景） */
 const LEAF_IMAGE = '/assets/飘落叶子.webp'
 
@@ -57,11 +55,6 @@ export default function CoverOverlay({ onDone }: CoverOverlayProps) {
         className="cover-photo"
         aria-hidden="true"
         style={{ backgroundImage: `url("${encodeURI(COVER_IMAGE)}")` }}
-      />
-      <div
-        className="cover-soft"
-        aria-hidden="true"
-        style={{ backgroundImage: `url("${encodeURI(COVER_SOFT_IMAGE)}")` }}
       />
       {/* 缓慢飘动的柔光云：贴着水彩天空横向游走，不抢标题 */}
       <div className="cover-clouds" aria-hidden="true">

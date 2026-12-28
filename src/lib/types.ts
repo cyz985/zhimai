@@ -21,6 +21,8 @@ export type DbState =
 export interface KnowledgeCard {
   id: number
   name: string
+  /** 学科：学科卡片页按它分组，空值在前端归到「未分类」 */
+  subject: string
   keyPoints: string[]
   memoryHint: string
   quiz: QuizItem[]
@@ -87,6 +89,7 @@ export interface MistakeRecord {
   errorType: MistakeErrorType | null
   status: 'pending' | 'attached' | 'diagnosed'
   createdAt: string
+  subject: string
 }
 
 export interface ConfirmMistakeOutcome {
@@ -212,6 +215,51 @@ export interface DueReview {
   nextReviewAt: string
   mistakesCount: number
   quiz: QuizItem[]
+}
+
+/** 与 Rust 侧 ai::review_rounds::RoundQuestion 一一对应：题目自带答案与讲解，前端只暂存不展示 */
+export type RoundQuestionType = 'choice' | 'judge' | 'short'
+
+export interface RoundQuestion {
+  type: RoundQuestionType
+  question: string
+  options: string[]
+  answer: string
+  explanation: string
+}
+
+/** 提交给判分命令的单题作答：index 对应 questions 下标 */
+export interface RoundAnswer {
+  index: number
+  answer: string
+}
+
+export interface RoundResult {
+  index: number
+  correct: boolean
+  userAnswer: string
+  answer: string
+  explanation: string
+}
+
+export interface RoundGrade {
+  score: number
+  correctCount: number
+  totalCount: number
+  results: RoundResult[]
+  overallComment: string
+}
+
+export interface Round2Prompt {
+  knowledgePointName: string
+  question: string
+}
+
+export interface Round2Grade {
+  score: number
+  correctExplanation: string
+  feedback: string
+  missingPoints: string[]
 }
 
 /** 与 Rust 侧 ai::structure::NoteCardDraft 一一对应：只生成草稿，不入库 */

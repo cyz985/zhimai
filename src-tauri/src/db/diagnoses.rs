@@ -391,8 +391,8 @@ pub fn save_diagnosis(
             "讲解内容过长，请精简后再保存".to_string(),
         ));
     }
-    if request.quiz.is_empty() || request.quiz.len() > MAX_QUIZ_ITEMS {
-        return Err(AppError::InvalidInput("自测题需要 1-2 道".to_string()));
+    if request.quiz.len() > MAX_QUIZ_ITEMS {
+        return Err(AppError::InvalidInput("自测题最多 2 道".to_string()));
     }
     for item in &request.quiz {
         if item.q.trim().is_empty() || item.a.trim().is_empty() {
@@ -474,7 +474,12 @@ pub fn submit_review(
     let transaction = connection.transaction()?;
     let context = load_context(&transaction, Some(owner_user_id), mistake_id)?;
     let mastery_before = context.mastery;
-    let mastery_after = mastery::apply_signal(mastery_before, understanding_score);
+    // 未测评（-1）没有旧值可加权：首次评分直接按 0-5 换算成 0-100，落档不掺旧值
+    let mastery_after = if mastery_before < 0 {
+        understanding_score.clamp(0, 5) * 20
+    } else {
+        mastery::apply_signal(mastery_before, understanding_score)
+    };
     let review_level = mastery::next_level(context.review_level, understanding_score);
     let now = Utc::now();
     let next_review_at = mastery::next_review_date(now, mastery::interval_days(review_level));

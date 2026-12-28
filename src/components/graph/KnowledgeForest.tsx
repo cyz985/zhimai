@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react'
-import { MASTERY_BAND_LABEL, masteryBand } from '../../lib/constants'
+import { MASTERY_BAND_HEX, isUnassessed, masteryBand } from '../../lib/constants'
 import type { KnowledgePointNode } from '../../lib/types'
 
 const TREE_WIDTH = 350
@@ -402,6 +402,7 @@ export default function KnowledgeForest({ points, selectedId, onSelect }: Knowle
             >
               {group.points.map((point, index) => {
                 const leaf = leafPosition(point, index, group.points.length)
+                const unassessed = isUnassessed(point.mastery)
                 const band = masteryBand(point.mastery)
                 const selected = selectedId === point.id
                 // 最外侧叶片的标签向树心回缩，避免长名称被画布边缘裁掉
@@ -413,25 +414,22 @@ export default function KnowledgeForest({ points, selectedId, onSelect }: Knowle
                     className="forest-leaf-node"
                     role="button"
                     tabIndex={0}
-                    aria-label={`${point.name}，掌握度 ${point.mastery}，${MASTERY_BAND_LABEL[band]}，点击打开处方单`}
+                    aria-label={`${point.name}，点击打开养护单`}
                     onClick={() => onSelect(point)}
                     onKeyDown={(event) => handleKeyDown(event, point)}
                   >
-                    <title>{`${point.name}｜掌握度 ${point.mastery}｜错题 ${point.mistakesCount} 道`}</title>
+                    <title>{`${point.name}｜错题 ${point.mistakesCount} 道`}</title>
                     {/* 知识点 = 树上长的一点白色小花，靠呼吸动效提示可点，颜色融入树冠 */}
                     <g className="forest-leaf" style={{ animationDelay: `${index * 70 + groupIndex * 110}ms` }}>
                       <g className={`knowledge-bloom ${selected ? 'is-selected' : ''}`} style={{ animationDelay: `${index * -430}ms` }}>
                         <circle r="15" fill="#FFFDF5" fillOpacity="0.18" />
                         <circle r="9.5" fill="#FFFDF5" fillOpacity="0.96" />
-                        <circle r="3.4" fill="#F4D98A" className="knowledge-spark" style={{ animationDelay: `${index * -670 - groupIndex * 210}ms` }} />
+                        <circle r="3.4" fill={unassessed ? '#F4D98A' : MASTERY_BAND_HEX[band]} className="knowledge-spark" style={{ animationDelay: `${index * -670 - groupIndex * 210}ms` }} />
                         <circle cx="-3.5" cy="-3.5" r="2.4" fill="#FFFFFF" fillOpacity="0.9" />
                       </g>
                     </g>
                     <text x={labelShift} y="26" textAnchor="middle" className="forest-leaf-label">
                       {shortenName(point.name)}
-                    </text>
-                    <text x={labelShift} y="40" textAnchor="middle" className="forest-mastery-label">
-                      {point.mastery} · {MASTERY_BAND_LABEL[band]}
                     </text>
                   </g>
                 )

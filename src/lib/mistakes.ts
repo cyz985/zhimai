@@ -65,3 +65,13 @@ export async function fetchMistakes(): Promise<MistakeRecord[]> {
     throw new Error(toMessage(error))
   }
 }
+
+/** 用户选定错因后写入，之后页面只显示结果 */
+export async function setMistakeErrorType(mistakeId: number, errorType: string): Promise<void> {
+  assertRuntime()
+  try {
+    await invoke<void>('set_mistake_error_type', { mistakeId, errorType })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}

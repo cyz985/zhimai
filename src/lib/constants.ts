@@ -8,6 +8,13 @@ export const MASTERY_THRESHOLDS = {
 
 export type MasteryBand = 'weak' | 'fair' | 'solid'
 
+/** 未测评：还没有任何评分证据，展示层不得把它当成「薄弱」并编造数字 */
+export const UNASSESSED_MASTERY = -1
+
+export function isUnassessed(mastery: number): boolean {
+  return mastery < 0
+}
+
 /** 掌握度 → 档位：图谱节点、知识卡、复习回写结果共用同一套判定 */
 export function masteryBand(mastery: number): MasteryBand {
   if (mastery < MASTERY_THRESHOLDS.weak) return 'weak'
@@ -16,7 +23,7 @@ export function masteryBand(mastery: number): MasteryBand {
 }
 
 export const MASTERY_BAND_LABEL: Record<MasteryBand, string> = {
-  weak: '薄弱',
+  weak: '未掌握',
   fair: '一般',
   solid: '掌握',
 }
@@ -34,5 +41,3 @@ export const MASTERY_BAND_DOT: Record<MasteryBand, string> = {
   solid: 'bg-mastery-green',
 }
 
-/** 图谱节点上限：与 Rust 侧 db::knowledge::MAX_POINTS 保持一致 */
-export const MAX_KNOWLEDGE_POINTS = 30

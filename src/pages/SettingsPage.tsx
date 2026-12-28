@@ -2,18 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
+import AccountStatus from '../components/layout/AccountStatus'
 import { fetchApiKeyStatus, saveApiKeys, testDeepSeekKey } from '../lib/settings'
 import type { ApiKeyStatus, AsyncState, KeySource } from '../lib/types'
 
-const SOURCE_LABEL: Record<KeySource, string> = {
-  config: '来自本地配置文件',
-  env: '来自 .env 环境变量',
-  missing: '未配置',
-}
-
-const SOURCE_STYLE: Record<KeySource, string> = {
-  config: 'border-primary/30 bg-primary-soft text-primary-dark',
-  env: 'border-line bg-canvas text-muted',
+const SOURCE_STYLE = {
+  configured: 'border-primary/30 bg-primary-soft text-primary-dark',
   missing: 'border-mastery-red/25 bg-mastery-red/10 text-mastery-red',
 }
 
@@ -21,10 +15,7 @@ interface KeyFieldProps {
   id: string
   label: string
   badge: string
-  placeholder: string
-  hint: string
   value: string
-  masked: string
   source: KeySource
   visible: boolean
   disabled: boolean
@@ -32,15 +23,12 @@ interface KeyFieldProps {
   onToggleVisible: () => void
 }
 
-/** 单个 Key 输入框：默认密码态，已保存的值只以「头尾打码」形式出现在占位符里 */
+/** 单个 Key 输入框：默认密码态，不显示任何占位文字 */
 function KeyField({
   id,
   label,
   badge,
-  placeholder,
-  hint,
   value,
-  masked,
   source,
   visible,
   disabled,
@@ -56,8 +44,8 @@ function KeyField({
           {label}
         </label>
         <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-hint text-muted">{badge}</span>
-        <span className={`rounded-full border px-2 py-0.5 text-hint ${SOURCE_STYLE[source]}`}>
-          {configured ? `已配置 · ${SOURCE_LABEL[source]}` : SOURCE_LABEL[source]}
+        <span className={`rounded-full border px-2 py-0.5 text-hint ${SOURCE_STYLE[configured ? 'configured' : 'missing']}`}>
+          {configured ? '已接入' : '未接入'}
         </span>
       </div>
 
@@ -67,7 +55,6 @@ function KeyField({
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={configured ? `已保存：${masked}（留空保持不变）` : placeholder}
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
@@ -83,13 +70,17 @@ function KeyField({
           {visible ? '隐藏' : '显示'}
         </button>
       </div>
-
-      <p className="mt-1.5 field-hint">{hint}</p>
     </div>
   )
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({
+  reducedMotion,
+  onToggleMotion,
+}: {
+  reducedMotion: boolean
+  onToggleMotion: () => void
+}) {
   const [status, setStatus] = useState<AsyncState<ApiKeyStatus>>({ status: 'loading' })
   const [deepseekKey, setDeepseekKey] = useState('')
   const [siliconflowKey, setSiliconflowKey] = useState('')
@@ -168,8 +159,7 @@ export default function SettingsPage() {
   return (
     <PageShell
       title="设置"
-      description="在这里填写你自己的 API Key。Key 只保存在本机，用于调用 DeepSeek 与硅基流动。"
-      backTo={{ to: '/', label: '返回知识图谱' }}
+      backTo={{ to: '/', label: '返回知识森林' }}
       actions={
         <span className="text-hint text-muted">
           {status.status === 'loading' ? '正在读取本地配置…' : null}
@@ -198,19 +188,13 @@ export default function SettingsPage() {
         <section className="card-surface flex flex-col gap-6 p-6">
           <div>
             <h2 className="text-subtitle font-semibold">API Key</h2>
-            <p className="mt-1 text-hint text-muted">
-              Key 会写入本地配置文件 {current ? current.configPath : 'D:\\zhimai-data\\config.json'}；设置页保存的 Key 优先于 .env。
-            </p>
           </div>
 
           <KeyField
             id="deepseek-api-key"
             label="DeepSeek API Key"
             badge="必填 · 文字生成"
-            placeholder="sk-..."
-            hint="用于生成知识卡、错题讲解、复习计划。请到你自己的 DeepSeek 账号申请并自行付费。"
             value={deepseekKey}
-            masked={current?.deepseekMasked ?? ''}
             source={current?.deepseekSource ?? 'missing'}
             visible={deepseekVisible}
             disabled={saving}
@@ -222,10 +206,7 @@ export default function SettingsPage() {
             id="siliconflow-api-key"
             label="硅基流动 API Key"
             badge="可选 · 拍照识别"
-            placeholder="sk-..."
-            hint="只有拍照识别笔记或错题时才用得上；不填也能用全部文字功能。"
             value={siliconflowKey}
-            masked={current?.siliconflowMasked ?? ''}
             source={current?.siliconflowSource ?? 'missing'}
             visible={siliconflowVisible}
             disabled={saving}
@@ -263,17 +244,17 @@ export default function SettingsPage() {
         </section>
 
         <section className="card-surface p-6">
-          <h2 className="text-subtitle font-semibold">关于这个 Key</h2>
-          <ul className="mt-3 list-disc space-y-2 pl-5 text-body text-muted">
-            <li>这个 Key 需要你自己申请、自己付费：知脉不提供共享 Key，也不代付额度。</li>
-            <li>
-              Key 只保存在本机
-              <span className="mx-1 font-mono text-ink">{current ? current.configPath : 'config.json'}</span>
-              下，不会上传；该文件已写进 .gitignore，不会被提交到仓库。
-            </li>
-            <li>界面上只显示头尾，完整 Key 不会回显；即使是本应用也只在你点「测试连接」时使用它。</li>
-            <li>DeepSeek 返回鉴权失败时，先来这里确认 Key 是否复制完整、是否有对应模型的权限。</li>
-          </ul>
+          <h2 className="text-subtitle font-semibold">账号与动效</h2>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-body text-ink">账号</span>
+            <AccountStatus />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line/60 pt-3">
+            <span className="text-body text-ink">减少动效</span>
+            <button type="button" className="btn-ghost" aria-pressed={reducedMotion} onClick={onToggleMotion}>
+              {reducedMotion ? '已减少动效' : '减少动效'}
+            </button>
+          </div>
         </section>
       </div>
 

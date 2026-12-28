@@ -29,7 +29,7 @@ export async function structureNote(text: string): Promise<NoteCardDraft[]> {
   }
 }
 
-/** 用户确认后写库：Rust 侧单事务完成去重、上限校验与前置关系解析 */
+/** 用户确认后写库：Rust 侧单事务完成去重、插入与前置关系解析，数量不设上限 */
 export async function createKnowledgeCards(cards: NoteCardDraft[]): Promise<CreateCardsOutcome> {
   assertRuntime()
   try {

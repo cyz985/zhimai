@@ -2,6 +2,9 @@ use chrono::Utc;
 use tauri::State;
 
 use crate::ai::explanation::{self, ExplanationDraft, ReviewPlan};
+use crate::ai::review_rounds::{
+    self, Round2Grade, Round2Prompt, RoundAnswer, RoundGrade, RoundQuestion,
+};
 use crate::commands::auth::get_current_user_id;
 use crate::db::diagnoses::{
     self, DiagnosisRecord, KnowledgePrescription, MistakeContext, ReviewOutcome, SaveDiagnosisRequest,
@@ -72,8 +75,104 @@ pub async fn ai_generate_review_plan(
         .await
 }
 
-/// 用户确认后写入诊断表：讲解、复习日期、自测题与时间落在同一行
+/// 第一轮出题：2 道选择题 + 2 道判断题 + 1 道简答题，答案随题返回给前端暂存
 #[tauri::command]
+pub async fn ai_generate_round1_quiz(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+) -> Result<Vec<RoundQuestion>, AppError> {
+    let context = {
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+        diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?
+    };
+    review_rounds::generate_round1_quiz(&context).await
+}
+
+/// 第一轮判分：客观题由后端比对，简答由模型给命中比例
+#[tauri::command]
+pub async fn ai_grade_round1(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+    questions: Vec<RoundQuestion>,
+    answers: Vec<RoundAnswer>,
+) -> Result<RoundGrade, AppError> {
+    let context = {
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+        diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?
+    };
+    review_rounds::grade_round1(&context, &questions, &answers).await
+}
+
+/// 第二轮题目：固定句式，不花模型额度
+#[tauri::command]
+pub fn ai_generate_round2_prompt(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+) -> Result<Round2Prompt, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    let context = diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?;
+    Ok(review_rounds::generate_round2_prompt(&context))
+}
+
+/// 第二轮判分：模型评自述并给出正确解释，后端按要点命中换算分数
+#[tauri::command]
+pub async fn ai_grade_round2(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+    user_explanation: String,
+) -> Result<Round2Grade, AppError> {
+    let context = {
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+        diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?
+    };
+    review_rounds::grade_round2(&context, &user_explanation).await
+}
+
+/// 第三轮出题：2 道迁移性选择题
+#[tauri::command]
+pub async fn ai_generate_round3_quiz(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+) -> Result<Vec<RoundQuestion>, AppError> {
+    let context = {
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+        diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?
+    };
+    review_rounds::generate_round3_quiz(&context).await
+}
+
+/// 第三轮判分：2 对=5，1 对=3，0 对=1
+#[tauri::command]
+pub fn ai_grade_round3(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+    questions: Vec<RoundQuestion>,
+    answers: Vec<RoundAnswer>,
+) -> Result<RoundGrade, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    let context = diagnoses::load_context(&connection, get_current_user_id(), mistake_id)?;
+    review_rounds::grade_round3(&context, &questions, &answers)
+}
+
+/// 用户确认后写入诊断表：讲解、复习日期、自测题与时间落在同一行#[tauri::command]
 pub fn save_diagnosis(
     state: State<'_, AppState>,
     request: SaveDiagnosisRequest,

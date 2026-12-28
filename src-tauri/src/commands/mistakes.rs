@@ -59,3 +59,17 @@ pub fn list_mistakes(state: State<'_, AppState>) -> Result<Vec<MistakeRecord>, A
         .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
     mistakes::list_mistakes(&connection, get_current_user_id())
 }
+
+/// 记录用户选择的错因，只更新这一列
+#[tauri::command]
+pub fn set_mistake_error_type(
+    state: State<'_, AppState>,
+    mistake_id: i64,
+    error_type: String,
+) -> Result<(), AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    mistakes::update_error_type(&connection, get_current_user_id(), mistake_id, &error_type)
+}

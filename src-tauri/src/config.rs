@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::DATA_DIR;
+use crate::db::{data_dir, LEGACY_DATA_DIR};
 use crate::error::AppError;
 
 const CONFIG_FILE_NAME: &str = "config.json";
@@ -39,7 +39,24 @@ pub enum KeySource {
 }
 
 pub fn config_path() -> PathBuf {
-    PathBuf::from(DATA_DIR).join(CONFIG_FILE_NAME)
+    data_dir().join(CONFIG_FILE_NAME)
+}
+
+/// 启动时只复制一次旧配置；新文件已存在时绝不覆盖其中的 Key 或登录态。
+pub fn migrate_legacy_config() -> Result<(), AppError> {
+    let path = config_path();
+    if path.exists() {
+        return Ok(());
+    }
+    let legacy = PathBuf::from(LEGACY_DATA_DIR).join(CONFIG_FILE_NAME);
+    if !legacy.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::copy(&legacy, &path)?;
+    Ok(())
 }
 
 /// 读配置：文件不存在、没有读权限、JSON 写坏了都当作空配置，

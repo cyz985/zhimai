@@ -1,35 +1,33 @@
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import PageShell from '../components/layout/PageShell'
 import { useKnowledgeCards } from '../features/graph/useKnowledgeCards'
 import { openAuthDialog, useAuthState } from '../lib/auth'
-import { MASTERY_THRESHOLDS, MAX_KNOWLEDGE_POINTS } from '../lib/constants'
+import { MASTERY_BAND_HEX, MASTERY_BAND_LABEL, isUnassessed, masteryBand } from '../lib/constants'
 import type { AsyncState, KnowledgeCard } from '../lib/types'
 
-type MasteryTone = 'weak' | 'half' | 'solid'
-
-/** 掌握度 → 文案与配色：阈值只取自 lib/constants.ts */
-function masteryTone(mastery: number): MasteryTone {
-  if (mastery < MASTERY_THRESHOLDS.weak) return 'weak'
-  if (mastery < MASTERY_THRESHOLDS.solid) return 'half'
-  return 'solid'
-}
-
-const TONE_STYLE: Record<MasteryTone, { label: string; className: string }> = {
-  weak: { label: '薄弱', className: 'border-mastery-red/25 bg-mastery-red/10 text-mastery-red' },
-  half: { label: '半懂', className: 'border-mastery-yellow/25 bg-mastery-yellow/10 text-mastery-yellow' },
-  solid: { label: '已掌握', className: 'border-mastery-green/25 bg-mastery-green/10 text-mastery-green' },
-}
-
 /** 单张知识卡：只接收 props，不发请求，列表数据由页面统一取 */
-function KnowledgeCardItem({ card }: { card: KnowledgeCard }) {
-  const tone = TONE_STYLE[masteryTone(card.mastery)]
+function KnowledgeCardItem({ card, highlighted }: { card: KnowledgeCard; highlighted: boolean }) {
+  const band = masteryBand(card.mastery)
+  const unassessed = isUnassessed(card.mastery)
 
   return (
-    <article className="card-surface flex flex-col p-5">
+    <article id={`card-${card.id}`} className={`card-surface flex flex-col p-5${highlighted ? ' is-focused' : ''}`}>
       <header className="flex items-start justify-between gap-3">
         <h2 className="text-subtitle font-semibold text-ink">{card.name}</h2>
-        <span className={`shrink-0 rounded-full border px-2.5 py-1 text-hint ${tone.className}`}>
-          {tone.label} · {card.mastery}
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas/60 px-2.5 py-1 text-hint text-ink">
+          <i
+            className="h-3 w-4 -rotate-12 rounded-[70%_30%_70%_30%]"
+            style={{ backgroundColor: unassessed ? '#F4D98A' : MASTERY_BAND_HEX[band] }}
+          />
+          {unassessed ? (
+            <span>未测评</span>
+          ) : (
+            <>
+              <span>{MASTERY_BAND_LABEL[band]}</span>
+              <span className="font-semibold">{card.mastery}</span>
+            </>
+          )}
         </span>
       </header>
       <p className="mt-1 text-hint text-muted">来源：{card.source}</p>
@@ -83,24 +81,61 @@ function KnowledgeCardItem({ card }: { card: KnowledgeCard }) {
 export default function CardListPage() {
   const { state: fetchedState, reload } = useKnowledgeCards()
   const { user, ready } = useAuthState()
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [focusedId, setFocusedId] = useState<number | null>(null)
+  /** 已定位过的错题卡：跳学科页后 effect 会重跑，靠它避免反复滚动 */
+  const locatedId = useRef<string | null>(null)
   const isGuest = ready && user === null
   const state: AsyncState<KnowledgeCard[]> = !ready
     ? { status: 'loading' }
     : isGuest
       ? { status: 'success', data: [] }
       : fetchedState
+  const cards = state.status === 'success' ? state.data : null
+  const subjectParam = searchParams.get('subject')
+  const pointParam = searchParams.get('point')
+
+  // 学科分组：空学科归到「未分类」，分组顺序跟随卡片列表（id DESC）
+  const groups = new Map<string, KnowledgeCard[]>()
+  for (const card of cards ?? []) {
+    const subject = card.subject.trim() || '未分类'
+    const bucket = groups.get(subject)
+    if (bucket) bucket.push(card)
+    else groups.set(subject, [card])
+  }
+  const subjects = [...groups.entries()]
+  const currentCards = subjectParam === null ? [] : groups.get(subjectParam) ?? []
+
+  // 从养护单跳过来：先切到目标卡片所在学科，等页面渲染完再滚动并短暂高亮
+  useEffect(() => {
+    if (!pointParam || !cards) return
+    const target = cards.find((card) => String(card.id) === pointParam)
+    if (!target) return
+    const targetSubject = target.subject.trim() || '未分类'
+    if (subjectParam !== targetSubject) {
+      setSearchParams({ subject: targetSubject, point: String(target.id) })
+      return
+    }
+    if (locatedId.current === pointParam) return
+    locatedId.current = pointParam
+    document.getElementById(`card-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setFocusedId(target.id)
+    const timer = window.setTimeout(() => setFocusedId(null), 2000)
+    return () => window.clearTimeout(timer)
+  }, [pointParam, subjectParam, cards, setSearchParams])
 
   return (
     <PageShell
       title="知识卡"
-      description="每张卡都是一页笔记沉淀下来的知识点：核心要点、记忆提示与自测题都在这里。"
-      backTo={{ to: '/', label: '返回知识图谱' }}
+      showAccount={false}
+      backTo={{ to: '/', label: '返回知识森林' }}
       scene="none"
       actions={
         <>
           {state.status === 'success' ? (
             <span className="text-hint text-muted">
-              {state.data.length} / {MAX_KNOWLEDGE_POINTS} 张
+              {state.data.length} 张
             </span>
           ) : null}
           <Link to="/notes/import" className="btn-primary">
@@ -116,7 +151,7 @@ export default function CardListPage() {
             <div className="h-4 w-3/5 animate-pulse rounded bg-line" />
             <div className="h-4 w-1/2 animate-pulse rounded bg-line" />
           </div>
-          <p className="mt-3 text-hint text-muted">正在读取本地知识卡…</p>
+          <p className="mt-3 text-hint text-muted">正在读取…</p>
         </div>
       ) : null}
 
@@ -140,11 +175,6 @@ export default function CardListPage() {
             <path d="M88 76h8M92 72v8" stroke="#2F6A5E" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
           <h2 className="text-subtitle font-semibold text-ink">{isGuest ? '登录后查看你的知识点' : '还没有知识卡'}</h2>
-          <p className="max-w-[420px] text-body text-muted">
-            {isGuest
-              ? '游客可以浏览界面，但知识卡只归属于登录账号；这里不会展示 demo 或其他账号的数据。'
-              : '还没有知识卡，先导入一段笔记试试。拍照识别或直接粘贴文字，AI 会整理成可编辑的卡片。'}
-          </p>
           {isGuest ? (
             <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>登录/注册</button>
           ) : (
@@ -153,11 +183,33 @@ export default function CardListPage() {
         </div>
       ) : null}
 
-      {state.status === 'success' && state.data.length > 0 ? (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {state.data.map((card) => (
-            <KnowledgeCardItem key={card.id} card={card} />
+      {state.status === 'success' && state.data.length > 0 && subjectParam === null ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {subjects.map(([subject, items]) => (
+            <button
+              key={subject}
+              type="button"
+              className="card-surface flex items-center justify-between gap-3 p-5 text-left transition-transform hover:-translate-y-0.5"
+              onClick={() => navigate(`/cards?subject=${encodeURIComponent(subject)}`)}
+            >
+              <span className="text-subtitle font-semibold text-ink">{subject}</span>
+              <span className="text-hint text-muted">{items.length} 张</span>
+            </button>
           ))}
+        </div>
+      ) : null}
+
+      {state.status === 'success' && subjectParam !== null ? (
+        <div>
+          <button type="button" className="btn-ghost" onClick={() => navigate('/cards')}>
+            返回学科卡片
+          </button>
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            {currentCards.map((card) => (
+              <KnowledgeCardItem key={card.id} card={card} highlighted={focusedId === card.id} />
+            ))}
+          </div>
         </div>
       ) : null}
     </PageShell>

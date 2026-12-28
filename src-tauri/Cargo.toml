@@ -1,6 +1,6 @@
 [package]
 name = "zhimai"
-version = "0.1.0"
+version = "0.3.0"
 description = "知脉：把课程笔记整理成知识卡，用错题诊断薄弱点"
 authors = ["ZhiMai"]
 edition = "2021"

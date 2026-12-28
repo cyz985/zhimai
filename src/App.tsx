@@ -2,60 +2,183 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import CoverOverlay from './components/cover/CoverOverlay'
 import { openAuthDialog, refreshCurrentUser, useAuthState } from './lib/auth'
+import type { UserAccount } from './lib/auth'
 import { isTauriRuntime } from './lib/db'
+import { listDueReviews } from './lib/diagnoses'
 import { fetchApiKeyStatus } from './lib/settings'
+import type { DueReview } from './lib/types'
 import AuthPage from './pages/AuthPage'
 import CardListPage from './pages/CardListPage'
 import GraphPage from './pages/GraphPage'
+import MistakeArchivePage from './pages/MistakeArchivePage'
 import MistakeDiagnosePage from './pages/MistakeDiagnosePage'
 import MistakeNewPage from './pages/MistakeNewPage'
 import NoteImportPage from './pages/NoteImportPage'
 import ReviewPage from './pages/ReviewPage'
 import SettingsPage from './pages/SettingsPage'
 
-const COVER_KEY = 'zhimai:cover-played'
+const REDUCE_MOTION_KEY = 'zhimai:reduce-motion'
 
-/** 只有第一次启动才播放开场；存储不可用时直接进主界面，不拿封面挡路 */
-function shouldPlayCover(): boolean {
+function readMotionPreference(): boolean {
   try {
-    return window.localStorage.getItem(COVER_KEY) !== 'true'
+    return window.localStorage.getItem(REDUCE_MOTION_KEY) === 'true'
   } catch {
     return false
   }
 }
 
-/**
- * 首次启动引导：本机没有任何可用 Key 时（刚装好安装包的同学），
- * 直接落到设置页并提示「请先填写 API Key」，避免点任何 AI 按钮都只报未配置。
- * 只检查一次，之后用户自己点「设置」进出即可。
- */
-function FirstRunKeyGuide() {
+type KeySetupNoticeProps = {
+  coverVisible: boolean
+  authDialogOpen: boolean
+}
+
+function KeySetupNotice({ coverVisible, authDialogOpen }: KeySetupNoticeProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const checked = useRef(false)
+  const [keyMissing, setKeyMissing] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => {
-    if (checked.current || !isTauriRuntime()) return
-    checked.current = true
-    const pathname = location.pathname
+    if (!isTauriRuntime()) return
+    let cancelled = false
 
     void (async () => {
       try {
         const status = await fetchApiKeyStatus()
-        if (!status.deepseekConfigured && pathname !== '/settings') {
-          navigate('/settings', { replace: true })
-        }
+        if (!cancelled) setKeyMissing(!status.deepseekConfigured)
       } catch {
-        // 读不到本地配置不阻断使用，用户仍可从图谱页右上角进入设置
+        // 配置读取失败时不弹提醒，也不阻断主界面
       }
     })()
-  }, [location.pathname, navigate])
 
-  return null
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (
+    !isTauriRuntime() ||
+    !keyMissing ||
+    dismissed ||
+    coverVisible ||
+    authDialogOpen ||
+    location.pathname === '/settings'
+  ) {
+    return null
+  }
+
+  return (
+    <aside
+      aria-label="API Key 配置提醒"
+      className="card-surface"
+      style={{
+        position: 'fixed',
+        right: 24,
+        bottom: 24,
+        zIndex: 20,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+      }}
+    >
+      <span>尚未配置 API Key，AI 功能暂不可用</span>
+      <button type="button" onClick={() => navigate('/settings')}>
+        去设置
+      </button>
+      <button
+        type="button"
+        aria-label="关闭 API Key 配置提醒"
+        onClick={() => setDismissed(true)}
+      >
+        ×
+      </button>
+    </aside>
+  )
+}
+
+type ReviewReminderProps = {
+  user: UserAccount | null
+  ready: boolean
+  coverVisible: boolean
+  authDialogOpen: boolean
+}
+
+/** 到期复习的应用内提醒：只在首页、登录后、且不在封面/登录弹层时出现 */
+function ReviewReminder({ user, ready, coverVisible, authDialogOpen }: ReviewReminderProps) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [due, setDue] = useState<{ item: DueReview; total: number } | null>(null)
+  // 本次会话已提醒过的批次：同一批到期项不反复弹
+  const dismissedKey = useRef('')
+
+  useEffect(() => {
+    if (
+      !isTauriRuntime() ||
+      !ready ||
+      !user ||
+      coverVisible ||
+      authDialogOpen ||
+      location.pathname !== '/'
+    ) {
+      setDue(null)
+      return
+    }
+
+    let cancelled = false
+
+    void (async () => {
+      try {
+        const data = await listDueReviews()
+        if (cancelled) return
+        const first = data[0]
+        if (!first) {
+          setDue(null)
+          return
+        }
+        const key = `${user.id}:${data.map((item) => item.id).join(',')}:${first.nextReviewAt}`
+        if (key === dismissedKey.current) {
+          setDue(null)
+          return
+        }
+        dismissedKey.current = key
+        setDue({ item: first, total: data.length })
+      } catch {
+        // 到期列表读不到时不打扰用户，也不阻断主界面
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id, ready, coverVisible, authDialogOpen, location.pathname])
+
+  if (!due) return null
+
+  return (
+    <aside aria-label="复习提醒" className="card-surface review-reminder">
+      <span>
+        该复习《{due.item.name}》了
+        {due.total > 1 ? `等 ${due.total} 个知识点` : ''}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          setDue(null)
+          navigate('/review')
+        }}
+      >
+        去复习
+      </button>
+      <button type="button" aria-label="关闭复习提醒" onClick={() => setDue(null)}>
+        ×
+      </button>
+    </aside>
+  )
 }
 
 export default function App() {
-  const [coverVisible, setCoverVisible] = useState(shouldPlayCover)
+  const [coverVisible, setCoverVisible] = useState(true)
+  const [reducedMotion, setReducedMotion] = useState(readMotionPreference)
   const { user, ready, dialogOpen } = useAuthState()
   const autoPrompted = useRef(false)
 
@@ -70,29 +193,47 @@ export default function App() {
     if (!dialogOpen) openAuthDialog()
   }, [coverVisible, dialogOpen, ready, user])
 
-  // 播完或被跳过都记为已播放，下次启动直接进图谱
   const dismissCover = useCallback(() => {
-    try {
-      window.localStorage.setItem(COVER_KEY, 'true')
-    } catch {
-      // 存储被禁用时本次仍正常进入主界面，只是下次会再播一次
-    }
     setCoverVisible(false)
+  }, [])
+
+  const toggleMotion = useCallback(() => {
+    setReducedMotion((previous) => {
+      const next = !previous
+      try {
+        window.localStorage.setItem(REDUCE_MOTION_KEY, String(next))
+      } catch {
+        // 存储不可用时，开关仍在本次会话生效
+      }
+      return next
+    })
   }, [])
 
   return (
     <>
-      <FirstRunKeyGuide />
-      <Routes>
-        <Route path="/" element={<GraphPage />} />
-        <Route path="/cards" element={<CardListPage />} />
-        <Route path="/notes/import" element={<NoteImportPage />} />
-        <Route path="/mistakes/new" element={<MistakeNewPage />} />
-        <Route path="/mistakes/:id/diagnose" element={<MistakeDiagnosePage />} />
-        <Route path="/review" element={<ReviewPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <div className={`min-h-full ${reducedMotion ? 'motion-reduced' : ''}`}>
+        <KeySetupNotice coverVisible={coverVisible} authDialogOpen={dialogOpen} />
+        <ReviewReminder
+          user={user}
+          ready={ready}
+          coverVisible={coverVisible}
+          authDialogOpen={dialogOpen}
+        />
+        <Routes>
+          <Route path="/" element={<GraphPage />} />
+          <Route path="/cards" element={<CardListPage />} />
+          <Route path="/notes/import" element={<NoteImportPage />} />
+          <Route path="/mistakes/new" element={<MistakeNewPage />} />
+          <Route path="/mistakes" element={<MistakeArchivePage />} />
+          <Route path="/mistakes/:id/diagnose" element={<MistakeDiagnosePage />} />
+          <Route path="/review" element={<ReviewPage />} />
+          <Route
+            path="/settings"
+            element={<SettingsPage reducedMotion={reducedMotion} onToggleMotion={toggleMotion} />}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
       {dialogOpen ? <AuthPage /> : null}
       {coverVisible ? <CoverOverlay onDone={dismissCover} /> : null}
     </>

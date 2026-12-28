@@ -14,14 +14,14 @@ pub mod mistakes;
 pub mod users;
 
 const DB_FILE_NAME: &str = "zhimai.db";
-/// 数据目录固定在 D 盘：不占用 C 盘，也不随应用卸载或重装丢失。
-/// 设置页保存的 config.json 也放在这里，因此对 crate 内其他模块可见。
-pub(crate) const DATA_DIR: &str = r"D:\zhimai-data";
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub(crate) const LEGACY_DATA_DIR: &str = r"D:\zhimai-data";
 const MIGRATION_001: &str = include_str!("../../migrations/001_init.sql");
 const MIGRATION_002: &str = include_str!("../../migrations/002_source_label.sql");
 const MIGRATION_003: &str = include_str!("../../migrations/003_diagnosis_detail.sql");
 const MIGRATION_004: &str = include_str!("../../migrations/004_subject.sql");
 const MIGRATION_005: &str = include_str!("../../migrations/005_user_scope.sql");
+const MIGRATION_006: &str = include_str!("../../migrations/006_mastery_unassessed.sql");
 
 /// v3 多用户地基的初始归属用户：后面做登录页时直接复用这组账号
 const DEMO_USERNAME: &str = "demo";
@@ -36,14 +36,44 @@ pub struct DbHealth {
     pub journal_mode: String,
 }
 
-/// 数据库文件固定放在 D:\zhimai-data\zhimai.db。
-/// 首次启动若新位置还没有库，会把旧版 %APPDATA% 下的库连同 WAL 一起搬过来。
+pub fn init_data_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    std::fs::create_dir_all(&dir)?;
+    let _ = DATA_DIR.set(dir.clone()).ok();
+    Ok(dir)
+}
+
+/// 测试环境未启动 Tauri 时仍可读旧目录；正式启动会在任何读写前完成初始化。
+pub fn data_dir() -> PathBuf {
+    DATA_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from(LEGACY_DATA_DIR))
+}
+
+/// 数据库放在平台应用私有目录；旧 D 盘库优先于更早的 AppData 库，均只复制不删除。
 pub fn database_path(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = PathBuf::from(DATA_DIR);
+    let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(DB_FILE_NAME);
+    copy_legacy_d_database(&path)?;
     copy_legacy_database(app, &path)?;
     Ok(path)
+}
+
+fn copy_legacy_d_database(path: &Path) -> Result<(), AppError> {
+    if path.exists() {
+        return Ok(());
+    }
+    let legacy = Path::new(LEGACY_DATA_DIR).join(DB_FILE_NAME);
+    if !legacy.exists() || !is_usable_database(&legacy) {
+        // 旧库不存在或已损坏时跳过，继续尝试更早的 AppData 来源
+        return Ok(());
+    }
+    copy_database_files(&legacy, path)
 }
 
 /// 旧库只复制不删除：迁移成功后原文件留在原处，用户确认数据无误后可自行清理。
@@ -128,6 +158,7 @@ fn migrate(connection: &mut Connection) -> Result<(), AppError> {
     apply_migration(connection, 4, MIGRATION_004)?;
     // 版本 5 建完归属列后，同一事务内预置 demo 账号并把现有数据回填给它
     apply_migration_with(connection, 5, MIGRATION_005, seed_demo_user)?;
+    apply_migration(connection, 6, MIGRATION_006)?;
     Ok(())
 }
 
@@ -269,8 +300,8 @@ mod tests {
         let version: i64 = connection
             .query_row("SELECT MAX(version) FROM _migrations", [], |row| row.get(0))
             .expect("读取版本");
-        // 老库升级后会一路补到最新版本（004 补学科字段，005 补 users 与归属列）
-        assert_eq!(version, 5);
+        // 老库升级后会一路补到最新版本（004 补学科字段，005 补 users 与归属列，006 放宽 mastery）
+        assert_eq!(version, 6);
     }
 
     #[test]
@@ -296,7 +327,7 @@ mod tests {
 
         let outcome = knowledge::create_cards(&mut connection, Some(1), cards).expect("写入知识卡");
         assert_eq!(outcome.created.len(), 1);
-        assert_eq!(outcome.created[0].mastery, 50);
+        assert_eq!(outcome.created[0].mastery, -1);
         assert_eq!(outcome.total, 1);
 
         let (source, summary, subject): (String, String, String) = connection

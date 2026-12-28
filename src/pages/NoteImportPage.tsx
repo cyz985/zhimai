@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CardDraftEditor from '../components/note/CardDraftEditor'
 import NoteDropZone from '../components/note/NoteDropZone'
 import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
-import { AiError, chatWithDeepSeek, describeImageWithQwen } from '../lib/ai'
+import { AiError, describeImageWithQwen } from '../lib/ai'
 import { requireLogin } from '../lib/auth'
-import { MAX_KNOWLEDGE_POINTS } from '../lib/constants'
 import { readDraft, writeDraft } from '../lib/draft-store'
 import { createKnowledgeCards, structureNote } from '../lib/knowledge'
 import type { CreateCardsOutcome, NoteCardDraft } from '../lib/types'
@@ -46,24 +45,15 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
-/** 待接入能力标记：说明功能存在但尚未实现，不用假按钮冒充 */
-function PendingTag({ children }: { children: string }) {
-  return (
-    <span className="rounded-full border border-line bg-canvas px-2.5 py-1 text-hint text-muted">{children}</span>
-  )
-}
-
 export default function NoteImportPage() {
   const [noteText, setNoteText] = useState(() => readDraft(DRAFT_KEY))
   const [busy, setBusy] = useState<BusyChannel>(null)
-  const [result, setResult] = useState('')
-  const [resultLabel, setResultLabel] = useState('')
-  const [recognized, setRecognized] = useState<{ text: string; from: string } | null>(null)
+  /** 最近一次图片识别出的文字：左侧按钮据此重新生成草稿 */
+  const [lastOcrText, setLastOcrText] = useState('')
   const [generate, setGenerate] = useState<GenerateState>({ status: 'idle' })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<CreateCardsOutcome | null>(null)
   const [toast, setToast] = useState<{ tone: ToastTone; message: string } | null>(null)
-  const testInputRef = useRef<HTMLInputElement>(null)
 
   /** 边写边存草稿：关掉应用再回来，写到一半的笔记还在 */
   useEffect(() => {
@@ -72,7 +62,7 @@ export default function NoteImportPage() {
 
   const closeToast = useCallback(() => setToast(null), [])
 
-  /** 图生文：识别结果先给用户确认，不直接改写输入框 */
+  /** 图生文：识别完成即自动拆解知识卡草稿，不依赖右侧文字框 */
   const runImageOcr = async (file: File, mode: 'note' | 'selfcheck') => {
     if (!ACCEPTED_TYPES.includes(file.type)) {
       setToast({ tone: 'error', message: '仅支持 JPG / PNG / WEBP 图片' })
@@ -88,34 +78,36 @@ export default function NoteImportPage() {
       const dataUrl = await readFileAsDataUrl(file)
       const reply = await describeImageWithQwen({ base64: dataUrl, mimeType: file.type })
       if (mode === 'note') {
-        setRecognized({ text: reply, from: file.name })
-        setToast({ tone: 'success', message: `识别完成，共 ${reply.length} 字` })
+        const cleanText = reply.trim().slice(0, MAX_CHARS)
+        setLastOcrText(cleanText)
+        if (cleanText.length < MIN_NOTE_CHARS) {
+          setGenerate({ status: 'error', message: '图片中没有识别到足够的文字，请换一张更清晰的图片' })
+          return
+        }
+        setGenerate({ status: 'loading' })
+        setSaved(null)
+        try {
+          const cards = await structureNote(cleanText)
+          if (cards.length === 0) {
+            setGenerate({ status: 'empty' })
+            return
+          }
+          setGenerate({
+            status: 'drafts',
+            entries: cards.map((card) => ({ key: crypto.randomUUID(), card })),
+          })
+          setToast({ tone: 'success', message: `已识别图片并生成 ${cards.length} 张知识卡草稿` })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '生成知识卡失败，请稍后重试'
+          setGenerate({ status: 'error', message })
+          setToast({ tone: 'error', message })
+        }
       } else {
-        setResult(reply)
-        setResultLabel(`Qwen3 VL 识别结果（${file.name}）`)
         setToast({ tone: 'success', message: '图片识别通道连通' })
       }
     } catch (error) {
       const message = error instanceof AiError ? error.message : '图片识别失败，请稍后重试'
-      setToast({ tone: 'error', message })
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const runTextCheck = async () => {
-    setBusy('text')
-    try {
-      const content = noteText.trim() || '你好，请用一句话介绍你自己。'
-      const reply = await chatWithDeepSeek([
-        { role: 'system', content: '你是「知脉」的文本通道自检助手，用一句话回答。' },
-        { role: 'user', content },
-      ])
-      setResult(reply)
-      setResultLabel('DeepSeek 文本返回')
-      setToast({ tone: 'success', message: '文本通道连通，DeepSeek 已正常响应' })
-    } catch (error) {
-      const message = error instanceof AiError ? error.message : '文本通道调用失败，请稍后重试'
+      if (mode === 'note') setGenerate({ status: 'error', message })
       setToast({ tone: 'error', message })
     } finally {
       setBusy(null)
@@ -124,12 +116,12 @@ export default function NoteImportPage() {
 
   const canGenerate = noteText.trim().length >= MIN_NOTE_CHARS && generate.status !== 'loading' && !saving
 
-  /** 笔记 → 知识卡草稿。失败只提示并保留输入，不清空、不跳页 */
-  const handleGenerate = async () => {
+  /** 笔记 → 知识卡草稿。失败只提示并保留输入，不清空、不跳页；sourceText 可指定文字来源 */
+  const handleGenerate = async (sourceText: string = noteText) => {
     setGenerate({ status: 'loading' })
     setSaved(null)
     try {
-      const cards = await structureNote(noteText)
+      const cards = await structureNote(sourceText)
       if (cards.length === 0) {
         setGenerate({ status: 'empty' })
         return
@@ -138,7 +130,7 @@ export default function NoteImportPage() {
         status: 'drafts',
         entries: cards.map((card) => ({ key: crypto.randomUUID(), card })),
       })
-      setToast({ tone: 'success', message: `已生成 ${cards.length} 张知识卡草稿，检查后确认入库` })
+      setToast({ tone: 'success', message: `已生成 ${cards.length} 张知识卡草稿，检查后加入知识卡` })
     } catch (error) {
       setGenerate({
         status: 'error',
@@ -213,58 +205,48 @@ export default function NoteImportPage() {
     }
   }
 
-  const handleUseRecognized = () => {
-    if (!recognized) return
-    setNoteText(recognized.text.slice(0, MAX_CHARS))
-    setToast({ tone: 'success', message: '已填入右侧笔记框，可继续编辑' })
-  }
-
-  const handleAppendRecognized = () => {
-    if (!recognized) return
-    setNoteText((previous) => `${previous}${previous ? '\n' : ''}${recognized.text}`.slice(0, MAX_CHARS))
-    setToast({ tone: 'success', message: '已追加到右侧笔记框末尾' })
-  }
-
   return (
     <PageShell
-      title="导入笔记"
-      description="拍照或粘贴课堂笔记，AI 会把它整理成带记忆提示与自测题的知识卡。"
-      backTo={{ to: '/', label: '返回知识图谱' }}
+      title="笔记导入"
+      backTo={{ to: '/', label: '返回知识森林' }}
     >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <section className="card-surface flex flex-col p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-subtitle font-semibold">① 上传笔记图片</h2>
+              <h2 className="text-subtitle font-semibold">上传笔记图片</h2>
               <p className="mt-1 text-hint text-muted">支持 JPG / PNG / WEBP，单张不超过 10MB</p>
             </div>
-            <PendingTag>识别可用</PendingTag>
           </div>
 
           <NoteDropZone
             busy={busy === 'image'}
-            recognized={recognized}
-            onSelectFile={(file) => void runImageOcr(file, 'note')}
-            onUseRecognized={handleUseRecognized}
-            onAppendRecognized={handleAppendRecognized}
-            onDiscardRecognized={() => setRecognized(null)}
+            onSelectFile={(file) => requireLogin(() => void runImageOcr(file, 'note'))}
           />
+
+          <button
+            type="button"
+            className="btn-primary mt-auto w-full justify-center"
+            onClick={() => requireLogin(() => void handleGenerate(lastOcrText || noteText))}
+            disabled={!(lastOcrText.trim().length >= MIN_NOTE_CHARS || canGenerate)}
+          >
+            {generate.status === 'loading' ? '正在生成…' : '生成知识卡'}
+          </button>
         </section>
 
         <section className="card-surface flex flex-col p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-subtitle font-semibold">② 或者直接粘贴文字</h2>
-              <p className="mt-1 text-hint text-muted">一页笔记建议控制在 3 张卡以内，知识点总数上限 {MAX_KNOWLEDGE_POINTS} 个</p>
+              <h2 className="text-subtitle font-semibold">输入笔记文字</h2>
+              <p className="mt-1 text-hint text-muted">字数范围10-8000</p>
             </div>
-            <PendingTag>DeepSeek 结构化</PendingTag>
           </div>
 
           <textarea
             value={noteText}
             onChange={(event) => setNoteText(event.target.value.slice(0, MAX_CHARS))}
             rows={13}
-            placeholder={'把课堂笔记粘贴到这里，例如：\n光反应在类囊体薄膜上进行，产生 ATP 与 NADPH；暗反应在叶绿体基质中进行，完成碳固定。'}
+            placeholder="输入笔记"
             className="mt-5 w-full flex-1 resize-y rounded-lg border border-line bg-canvas/60 p-3.5 text-body leading-7 text-ink placeholder:text-muted/60"
           />
 
@@ -285,34 +267,25 @@ export default function NoteImportPage() {
           <button
             type="button"
             className="btn-primary mt-4 w-full justify-center"
-            onClick={() => requireLogin(() => void handleGenerate())}
+            onClick={() => requireLogin(() => void handleGenerate(noteText))}
             disabled={!canGenerate}
           >
             {generate.status === 'loading' ? '正在生成…' : '生成知识卡'}
           </button>
-          <p className="mt-2 text-center text-hint text-muted">
-            {noteText.trim().length < MIN_NOTE_CHARS
-              ? `至少写满 ${MIN_NOTE_CHARS} 个字才能生成知识卡`
-              : '生成 1–3 张可编辑的卡片，确认后才写入本地知识点库'}
-          </p>
         </section>
       </div>
 
       <section className="card-surface mt-5 p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-subtitle font-semibold">③ 确认知识卡</h2>
-            <p className="mt-1 text-hint text-muted">
-              AI 只产出草稿：名称、核心要点、记忆提示、自测题都能改，点「确认入库」才写入本地数据库。
-            </p>
+            <h2 className="text-subtitle font-semibold">确认知识卡</h2>
           </div>
-          <PendingTag>{`节点上限 ${MAX_KNOWLEDGE_POINTS}`}</PendingTag>
         </div>
 
         {saved ? (
           <div className="mt-4 rounded-card border border-primary/30 bg-primary-soft p-4">
             <p className="text-body text-primary-dark">
-              已写入 {saved.created.length} 个知识点，当前共 {saved.total} / {MAX_KNOWLEDGE_POINTS} 个。
+              已写入 {saved.created.length} 个知识点，当前共 {saved.total} 个。
             </p>
             {saved.skippedNames.length > 0 ? (
               <p className="mt-1 text-hint text-primary-dark/80">
@@ -334,9 +307,7 @@ export default function NoteImportPage() {
         ) : null}
 
         {generate.status === 'idle' ? (
-          <p className="mt-4 text-hint text-muted">
-            还没有草稿。写好笔记后点「生成知识卡」，这里会出现可编辑的卡片。
-          </p>
+          <p className="mt-4 text-hint text-muted">暂无草稿，点击「生成知识卡」后即可查看</p>
         ) : null}
 
         {generate.status === 'loading' ? (
@@ -408,61 +379,12 @@ export default function NoteImportPage() {
                   onClick={() => requireLogin(() => void handleConfirm())}
                   disabled={saving}
                 >
-                  {saving ? '写入中…' : `确认入库（${generate.entries.length}）`}
+                  {saving ? '写入中…' : `加入知识卡（${generate.entries.length}）`}
                 </button>
               </div>
             </div>
           </div>
         ) : null}
-      </section>
-
-      <section className="card-surface mt-5 p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-subtitle font-semibold">④ AI 通道自检</h2>
-            <p className="mt-1 text-hint text-muted">
-              验证 DeepSeek 文本通道与 Qwen3 VL 图片识别是否已正确配置；自检只调用模型，不写入任何数据。
-            </p>
-          </div>
-          <PendingTag>调试用</PendingTag>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="button" className="btn-ghost" onClick={() => void runTextCheck()} disabled={busy !== null}>
-            {busy === 'text' ? '调用中…' : '测试文本通道'}
-          </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => testInputRef.current?.click()}
-            disabled={busy !== null}
-          >
-            测试图片识别
-          </button>
-          <input
-            ref={testInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ''
-              if (file) void runImageOcr(file, 'selfcheck')
-            }}
-          />
-          <span className="text-hint text-muted">文本通道会用上方输入框的内容。</span>
-        </div>
-
-        {result ? (
-          <div className="mt-4">
-            <p className="text-hint text-muted">{resultLabel}</p>
-            <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas/60 p-3.5 text-body leading-7 text-ink">
-              {result}
-            </pre>
-          </div>
-        ) : (
-          <p className="mt-4 text-hint text-muted">还没有调用结果。失败时会弹出提示，已输入的内容不会被清空。</p>
-        )}
       </section>
 
       {toast ? <Toast tone={toast.tone} message={toast.message} onClose={closeToast} /> : null}

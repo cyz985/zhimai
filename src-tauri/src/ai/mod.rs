@@ -20,6 +20,7 @@ use crate::error::AppError;
 
 pub mod explanation;
 pub mod matching;
+pub mod review_rounds;
 pub mod structure;
 
 /// 文本任务超时：笔记结构化、错题讲解、追问、复习计划都走这个通道

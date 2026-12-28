@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
 import PageShell from '../components/layout/PageShell'
 import { useKnowledgePoints } from '../features/graph/useKnowledgePoints'
-import { openAuthDialog, requireLogin, useAuthState } from '../lib/auth'
+import { requireLogin, useAuthState } from '../lib/auth'
 import { readDraft, writeDraft } from '../lib/draft-store'
 import { confirmMistake, fetchMistakes, matchMistake, recognizeMistakeImage } from '../lib/mistakes'
 import type {
@@ -14,7 +14,6 @@ import type {
   ConfirmMistakeRequest,
   MistakeErrorType,
   MistakeMatchResult,
-  MistakeRecord,
   NewKnowledgePointDraft,
 } from '../lib/types'
 
@@ -36,11 +35,6 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
-function formatTime(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
-}
-
 export default function MistakeNewPage() {
   const [question, setQuestion] = useState(() => readDraft(DRAFT_KEY))
   const [recognized, setRecognized] = useState<{ text: string; from: string } | null>(null)
@@ -54,20 +48,14 @@ export default function MistakeNewPage() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<ConfirmMistakeOutcome | null>(null)
   const [toast, setToast] = useState<{ tone: ToastTone; message: string } | null>(null)
-  const [mistakeAttempt, setMistakeAttempt] = useState(0)
-  const [mistakesState, setMistakesState] = useState<AsyncState<MistakeRecord[]>>({ status: 'loading' })
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const navigate = useNavigate()
   const { state: knowledgeState, reload: reloadKnowledge } = useKnowledgePoints()
   const { user, ready } = useAuthState()
 
   const isGuest = ready && user === null
   const points = user !== null && knowledgeState.status === 'success' ? knowledgeState.data : []
   const matchResult = isGuest ? null : matchState.status === 'success' ? matchState.data : null
-  const visibleMistakesState: AsyncState<MistakeRecord[]> = !ready
-    ? { status: 'loading' }
-    : isGuest
-      ? { status: 'success', data: [] }
-      : mistakesState
   const matching = matchState.status === 'loading'
   const selectedCandidate = matchResult?.candidates.find(
     (candidate) => candidate.knowledgePointId === selectedPointId,
@@ -79,26 +67,28 @@ export default function MistakeNewPage() {
     writeDraft(DRAFT_KEY, question)
   }, [question])
 
-  useEffect(() => {
-    let alive = true
-    setMistakesState({ status: 'loading' })
-    fetchMistakes()
-      .then((data) => {
-        if (alive) setMistakesState({ status: 'success', data })
-      })
-      .catch((error: unknown) => {
-        if (!alive) return
-        setMistakesState({
-          status: 'error',
-          message: error instanceof Error ? error.message : '读取错题记录失败',
-        })
-      })
-    return () => {
-      alive = false
-    }
-  }, [mistakeAttempt, user?.id])
-
   const closeToast = useCallback(() => setToast(null), [])
+
+  /** 刚挂载成功的错题优先，否则取最近录入的一道（后端按 id DESC 返回） */
+  const handleEnterDiagnose = () => {
+    if (saved?.mistake.id) {
+      navigate(`/mistakes/${saved.mistake.id}/diagnose`)
+      return
+    }
+
+    requireLogin(() => {
+      void (async () => {
+        try {
+          const list = await fetchMistakes()
+          const first = list[0]
+          if (first) navigate(`/mistakes/${first.id}/diagnose`)
+          else setToast({ tone: 'error', message: '暂无错题' })
+        } catch (error) {
+          setToast({ tone: 'error', message: error instanceof Error ? error.message : '读取错题失败' })
+        }
+      })()
+    })
+  }
 
   const resetMatch = () => {
     setMatchState({ status: 'idle' })
@@ -119,7 +109,7 @@ export default function MistakeNewPage() {
     resetMatch()
   }
 
-  /** 识别失败保留同一 File 供重试，题干、旧识别结果和匹配草稿也都不清空 */
+  /** 识别成功即填入题干并自动匹配，不需要手动采用识别结果 */
   const runImageOcr = async (file: File) => {
     if (!ACCEPTED_TYPES.includes(file.type)) {
       setToast({ tone: 'error', message: '仅支持 JPG / PNG / WEBP 图片' })
@@ -135,10 +125,12 @@ export default function MistakeNewPage() {
     try {
       const dataUrl = await readFileAsDataUrl(file)
       const text = await recognizeMistakeImage(dataUrl, file.type)
-      if (!text.trim()) throw new Error('图片中没有识别出题目文字，请换一张更清晰的图片')
-      setRecognized({ text: text.trim(), from: file.name })
+      const cleanText = text.trim()
+      if (!cleanText) throw new Error('图片中没有识别出题目文字，请换一张更清晰的图片')
+      setRecognized({ text: cleanText, from: file.name })
       setPendingOcrFile(null)
-      setToast({ tone: 'success', message: `题干识别完成，共 ${text.trim().length} 字，请核对后采用` })
+      updateQuestion(cleanText)
+      await handleMatch(cleanText)
     } catch (error) {
       setToast({
         tone: 'error',
@@ -153,19 +145,19 @@ export default function MistakeNewPage() {
     event.preventDefault()
     if (ocrBusy || matching || saving) return
     const file = event.dataTransfer.files?.[0]
-    if (file) void runImageOcr(file)
+    if (file) requireLogin(() => void runImageOcr(file))
   }
 
-  /** 匹配只产生建议，成功也不会写库 */
-  const handleMatch = async () => {
-    if (!canMatch) return
+  /** 匹配只产生建议，成功也不会写库；sourceText 可指定题干来源 */
+  const handleMatch = async (sourceText: string = question) => {
+    if (sourceText.trim().length === 0 || matching || saving) return
     setMatchState({ status: 'loading' })
     setSaved(null)
     setSelectedPointId(null)
     setCustomReason('')
     setNewPoint(null)
     try {
-      const result = await matchMistake(question.trim())
+      const result = await matchMistake(sourceText.trim())
       setMatchState({ status: 'success', data: result })
       if (result.tier === 'high') {
         setSelectedPointId(result.candidates[0]?.knowledgePointId ?? null)
@@ -259,7 +251,6 @@ export default function MistakeNewPage() {
       setRecognized(null)
       setPendingOcrFile(null)
       resetMatch()
-      setMistakeAttempt((attempt) => attempt + 1)
       reloadKnowledge()
       setToast({
         tone: 'success',
@@ -277,15 +268,14 @@ export default function MistakeNewPage() {
 
   return (
     <PageShell
-      title="记录错题"
-      description="拍照识别或直接粘贴题干，AI 给出带置信度与理由的匹配建议；你确认后才挂载。"
-      backTo={{ to: '/', label: '返回知识图谱' }}
+      title="我的错题本"
+      backTo={{ to: '/', label: '返回知识森林' }}
       scene="mistake"
     >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <section className="card-surface p-6">
-          <h2 className="text-subtitle font-semibold">① 拍照 / 上传错题图片</h2>
-          <p className="mt-1 text-hint text-muted">Qwen3 VL 提取题干，支持 JPG / PNG / WEBP，单张不超过 10MB</p>
+          <h2 className="text-subtitle font-semibold">拍照 / 上传错题图片</h2>
+          <p className="mt-1 text-hint text-muted">支持 JPG / PNG / WEBP，单张不超过 10MB</p>
 
           <div
             onDragOver={(event) => event.preventDefault()}
@@ -314,7 +304,7 @@ export default function MistakeNewPage() {
               onChange={(event) => {
                 const file = event.target.files?.[0]
                 event.target.value = ''
-                if (file) void runImageOcr(file)
+                if (file) requireLogin(() => void runImageOcr(file))
               }}
             />
           </div>
@@ -322,7 +312,6 @@ export default function MistakeNewPage() {
           {pendingOcrFile && !ocrBusy ? (
             <div className="mt-4 rounded-card border border-mastery-red/30 bg-[#FBEFED] p-4" role="alert">
               <p className="text-body text-mastery-red">图片「{pendingOcrFile.name}」尚未识别成功，已为你保留。</p>
-              <p className="mt-1 text-hint text-mastery-red/80">可直接重试同一张图片，无需重新选择；题干和已有识别结果均未清空。</p>
               <button
                 type="button"
                 className="btn-ghost mt-3"
@@ -334,41 +323,16 @@ export default function MistakeNewPage() {
             </div>
           ) : null}
 
-          {recognized ? (
-            <div className="mt-4 rounded-card border border-line bg-canvas/60 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-hint text-muted">识别结果（{recognized.from}）</p>
-                <button type="button" className="text-hint text-muted hover:text-primary" onClick={() => setRecognized(null)}>
-                  丢弃
-                </button>
-              </div>
-              <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap font-sans text-body leading-7 text-ink">
-                {recognized.text}
-              </pre>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className="btn-ghost" onClick={() => updateQuestion(recognized.text)} disabled={saving}>
-                  用作错题干
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => updateQuestion(`${question}${question ? '\n' : ''}${recognized.text}`)}
-                  disabled={saving}
-                >
-                  追加到题干
-                </button>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-3 text-hint text-muted">识别结果会先展示，不会直接覆盖你正在编辑的题干。</p>
-          )}
+          <button type="button" className="btn-primary mt-4 w-full justify-center" onClick={() => void handleMatch()} disabled={!canMatch}>
+            {matching ? '正在比对知识点…' : '匹配知识点'}
+          </button>
         </section>
 
         <section className="card-surface flex flex-col p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-subtitle font-semibold">② 或直接粘贴错题干</h2>
-              <p className="mt-1 text-hint text-muted">图片识别和手工输入最终都汇入这里，可修改后再匹配</p>
+              <h2 className="text-subtitle font-semibold">粘贴错题题干</h2>
+              <p className="mt-1 text-hint text-muted">字数不得超过2000</p>
             </div>
             <span className="shrink-0 text-hint text-muted">{question.length} / {MAX_CHARS}</span>
           </div>
@@ -382,7 +346,6 @@ export default function MistakeNewPage() {
             className="mistake-question-editor mt-5 w-full flex-1 resize-y rounded-lg border border-line bg-canvas/60 p-3.5 text-body leading-7 text-ink placeholder:text-muted/60 disabled:opacity-70"
           />
           <div className="mt-2 flex items-center justify-between text-hint text-muted">
-            <span>题干会自动保存在本机，调用失败也不会清空</span>
             <button
               type="button"
               onClick={() => updateQuestion('')}
@@ -395,16 +358,12 @@ export default function MistakeNewPage() {
           <button type="button" className="btn-primary mt-4 w-full justify-center" onClick={() => void handleMatch()} disabled={!canMatch}>
             {matching ? '正在比对知识点…' : '匹配知识点'}
           </button>
-          <p className="mt-2 text-center text-hint text-muted">
-            {question.trim() ? '只生成建议，不会自动挂载或写入错题' : '先识别或粘贴题干，再开始匹配'}
-          </p>
         </section>
       </div>
 
       <section className="card-surface mt-5 p-6">
         <div>
-          <h2 className="text-subtitle font-semibold">③ 核对匹配并确认挂载</h2>
-          <p className="mt-1 text-hint text-muted">高档一键确认，中档自行选择，低档编辑新知识点与关系；任何结果都可改挂。</p>
+          <h2 className="text-subtitle font-semibold">核对匹配知识点</h2>
         </div>
 
         {saved && !isGuest ? (
@@ -423,7 +382,7 @@ export default function MistakeNewPage() {
 
         {matchState.status === 'idle' && !saved ? (
           <div className="mt-4 rounded-card border border-line bg-canvas/60 p-4 text-hint text-muted">
-            还没有匹配结果。完成题干后点「匹配知识点」，这里会展示置信度、理由与确认操作。
+            暂无匹配结果，点击「匹配知识点」查看匹配知识点
           </div>
         ) : null}
 
@@ -432,14 +391,12 @@ export default function MistakeNewPage() {
             <div className="h-4 w-2/5 animate-pulse rounded bg-line" />
             <div className="h-4 w-4/5 animate-pulse rounded bg-line" />
             <div className="h-4 w-3/5 animate-pulse rounded bg-line" />
-            <p className="text-hint text-muted">DeepSeek 正在逐项比对已有知识点并评估置信度…</p>
           </div>
         ) : null}
 
         {matchState.status === 'error' ? (
           <div className="mt-4 rounded-card border border-mastery-red/30 bg-[#FBEFED] p-4">
             <p className="text-body text-mastery-red">{matchState.message}</p>
-            <p className="mt-1 text-hint text-mastery-red/80">题干和识别内容已保留，没有写入任何数据。</p>
             <button type="button" className="btn-ghost mt-3" onClick={() => void handleMatch()} disabled={!canMatch}>重试匹配</button>
           </div>
         ) : null}
@@ -537,7 +494,6 @@ export default function MistakeNewPage() {
                   <p className="text-body font-medium text-ink">低置信度：按新知识点处理</p>
                   <span className="rounded-full border border-line bg-white px-2.5 py-1 text-hint text-muted">最高匹配 {matchResult.confidence}%</span>
                 </div>
-                <p className="mt-1 text-hint text-muted">新点确认后才入库，掌握度从 20 起步（错题来源属于薄弱）；只有确有关系时才连接，无关时可作为独立知识点保存。</p>
 
                 <div className="mt-4 grid gap-4 md:grid-cols-2">
                   <div>
@@ -605,15 +561,8 @@ export default function MistakeNewPage() {
 
                 {knowledgeState.status === 'success' ? (
                   <div className="mt-4 rounded-lg border border-line bg-white p-3.5">
-                    {points.length === 0 ? (
-                      <p className="text-hint text-muted">当前知识点库为空，这将作为第一个节点，无需选择前置或相邻关系。</p>
-                    ) : (
+                    {points.length === 0 ? null : (
                       <>
-                        {newPoint.prerequisiteId === null && newPoint.relatedIds.length === 0 ? (
-                          <p className="mb-3 rounded-lg border border-line bg-canvas/60 p-3 text-hint text-muted" role="status">
-                            独立知识点：未建议真实关系，确认后将直接入库，不创建连线；如确有前置或相邻关系，可在下方手动选择。
-                          </p>
-                        ) : null}
                         <label htmlFor="new-point-prerequisite" className="text-hint font-medium text-ink">前置知识点（可选）</label>
                         <select
                           id="new-point-prerequisite"
@@ -705,74 +654,22 @@ export default function MistakeNewPage() {
                 </button>
               </div>
             </div>
-            <p className="text-right text-hint text-muted">确认后才写入错题，并把目标知识点的错题数 +1。</p>
           </div>
         ) : null}
       </section>
 
       <section className="card-surface mt-5 p-6">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-subtitle font-semibold">④ 已录入错题</h2>
-            <p className="mt-1 text-hint text-muted">每条记录都保留挂载知识点、匹配理由、错因与时间，便于本人复核。</p>
+            <h2 className="text-subtitle font-semibold">历史错题</h2>
+            <p className="mt-1 text-hint text-muted">点击查看历史记录</p>
           </div>
-          <button type="button" className="btn-ghost shrink-0" onClick={() => setMistakeAttempt((attempt) => attempt + 1)}>刷新</button>
+          <Link to="/mistakes" className="btn-primary">查看历史错题</Link>
         </div>
+      </section>
 
-        {visibleMistakesState.status === 'loading' ? (
-          <div className="mt-4 space-y-3" role="status">
-            <div className="h-16 animate-pulse rounded-card bg-canvas" />
-            <div className="h-16 animate-pulse rounded-card bg-canvas" />
-            <p className="text-hint text-muted">正在读取错题记录…</p>
-          </div>
-        ) : null}
-
-        {visibleMistakesState.status === 'error' ? (
-          <div className="mt-4 rounded-card border border-mastery-red/30 bg-[#FBEFED] p-4">
-            <p className="text-body text-mastery-red">{visibleMistakesState.message}</p>
-            <button type="button" className="btn-ghost mt-3" onClick={() => setMistakeAttempt((attempt) => attempt + 1)}>重试读取</button>
-          </div>
-        ) : null}
-
-        {visibleMistakesState.status === 'success' && visibleMistakesState.data.length === 0 ? (
-          <div className="mt-4 flex flex-col items-center gap-4 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-10 text-center">
-            <p className="text-body text-muted">{isGuest ? '登录后查看你的错题记录，游客状态不展示其他账号的数据' : '还没有错题，先录入一道错题试试'}</p>
-            {isGuest ? <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>登录/注册</button> : null}
-          </div>
-        ) : null}
-
-        {visibleMistakesState.status === 'success' && visibleMistakesState.data.length > 0 ? (
-          <div className="mt-4 space-y-3">
-            {visibleMistakesState.data.map((mistake) => (
-              <article key={mistake.id} className="rounded-card border border-line bg-canvas/60 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="whitespace-pre-wrap text-body leading-6 text-ink">{mistake.content}</p>
-                  <span className="shrink-0 text-hint text-muted">#{mistake.id}</span>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-hint text-muted">
-                  <span>知识点：{mistake.knowledgePointName}</span>
-                  <span>错因：{mistake.errorType ?? '未填写'}</span>
-                  <span>
-                    {mistake.matchConfidence === null ? '人工改挂（无 AI 分数）' : `置信度：${mistake.matchConfidence}%`}
-                  </span>
-                  <span>{formatTime(mistake.createdAt)}</span>
-                </div>
-                <details className="mt-2 text-hint text-muted">
-                  <summary className="cursor-pointer hover:text-primary">查看挂载理由</summary>
-                  <p className="mt-2 whitespace-pre-wrap leading-6">{mistake.matchReason}</p>
-                </details>
-                {mistake.knowledgePointId === null ? null : (
-                  <Link
-                    to={`/mistakes/${mistake.id}/diagnose`}
-                    className="mt-3 inline-flex text-hint text-primary transition-colors hover:text-primary-dark"
-                  >
-                    讲解与复习 →
-                  </Link>
-                )}
-              </article>
-            ))}
-          </div>
-        ) : null}
+      <section className="mt-5 flex justify-end">
+        <button type="button" className="btn-primary" onClick={handleEnterDiagnose}>进入讲解</button>
       </section>
 
       {toast ? <Toast tone={toast.tone} message={toast.message} onClose={closeToast} /> : null}

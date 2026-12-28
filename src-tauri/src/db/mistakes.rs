@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use super::knowledge::{INITIAL_MASTERY_FROM_MISTAKE, MAX_POINTS};
+use super::knowledge::INITIAL_MASTERY_FROM_MISTAKE;
 use crate::ai::matching::NewKnowledgePointDraft;
 use crate::error::AppError;
 
@@ -29,7 +29,8 @@ const MAX_MISTAKES: i64 = 100;
 // 避免「自己的错题挂到别人的知识点名称上」这种跨用户串数据
 const MISTAKE_SELECT: &str =
     "SELECT m.id, m.content, m.ocr_text, m.image_path, m.knowledge_point_id, \
-     COALESCE(k.name, '未关联知识点'), m.match_confidence, m.match_reason, m.error_type, m.status, m.created_at \
+     COALESCE(k.name, '未关联知识点'), m.match_confidence, m.match_reason, m.error_type, m.status, m.created_at, \
+     COALESCE(k.subject, '未分类') \
      FROM mistakes m LEFT JOIN knowledge_points k \
      ON k.id = m.knowledge_point_id AND k.owner_user_id = m.owner_user_id";
 
@@ -63,6 +64,7 @@ pub struct MistakeRecord {
     pub error_type: Option<String>,
     pub status: String,
     pub created_at: String,
+    pub subject: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -115,6 +117,7 @@ fn read_mistake_row(row: &Row<'_>) -> rusqlite::Result<MistakeRecord> {
         error_type: row.get(8)?,
         status: row.get(9)?,
         created_at: row.get(10)?,
+        subject: row.get(11)?,
     })
 }
 
@@ -143,6 +146,26 @@ pub fn list_mistakes(
     Ok(mistakes)
 }
 
+/// 记录用户自己选的错因：只写 error_type 一列，不动挂载与复习状态
+pub fn update_error_type(
+    connection: &Connection,
+    user_id: Option<i64>,
+    mistake_id: i64,
+    error_type: &str,
+) -> Result<(), AppError> {
+    let value = checked_text(error_type, "错因", 32, true)?;
+    let affected = connection.execute(
+        "UPDATE mistakes SET error_type = ?1 WHERE id = ?2 AND owner_user_id = ?3",
+        params![value, mistake_id, user_id],
+    )?;
+    if affected == 0 {
+        return Err(AppError::InvalidInput(
+            "这道错题不存在，或不属于当前账号".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// 创建错题来源的新知识点；调用者必须已经开启事务。
 fn create_point_from_mistake(
     connection: &Connection,
@@ -150,16 +173,6 @@ fn create_point_from_mistake(
     draft: &NewKnowledgePointDraft,
     now: &str,
 ) -> Result<i64, AppError> {
-    let total: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM knowledge_points WHERE owner_user_id = ?1",
-        [user_id],
-        |row| row.get(0),
-    )?;
-    if total >= MAX_POINTS {
-        return Err(AppError::InvalidInput(format!(
-            "知识点已有 {total} 个，达到 {MAX_POINTS} 个上限。请先合并已有节点，或改挂到已有知识点"
-        )));
-    }
     if connection
         .query_row(
             "SELECT id FROM knowledge_points WHERE name = ?1 AND owner_user_id = ?2 LIMIT 1",
@@ -285,9 +298,16 @@ pub fn confirm_mistake(
     let mistake_id = transaction.last_insert_rowid();
     transaction.execute(
         "UPDATE knowledge_points \
-         SET mistakes_count = mistakes_count + 1, updated_at = ?2 \
+         SET mistakes_count = mistakes_count + 1, \
+             mastery = CASE WHEN mastery < 0 THEN ?4 ELSE mastery END, \
+             updated_at = ?2 \
          WHERE id = ?1 AND owner_user_id = ?3",
-        params![knowledge_point_id, now, owner_user_id],
+        params![
+            knowledge_point_id,
+            now,
+            owner_user_id,
+            INITIAL_MASTERY_FROM_MISTAKE
+        ],
     )?;
 
     let mistake = get_mistake(&transaction, Some(owner_user_id), mistake_id)?;

@@ -1,7 +1,8 @@
 //! 知识点读写：图谱节点列表与「确认后入库」。
 //!
-//! 入库是三步走：先用事务内的去重 / 上限预检，再插入卡片，最后按名称解析前置关系。
+//! 入库是三步走：先用事务内的去重预检，再插入卡片，最后按名称解析前置关系。
 //! 任何一步失败都会回滚，保证不会出现「卡写了一半、关系没接上」的脏数据。
+//! 知识点数量不设上限，按当前用户归属全部返回与写入。
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -10,10 +11,8 @@ use serde::Serialize;
 use crate::ai::structure::{NoteCardDraft, QuizItem};
 use crate::error::AppError;
 
-/// 知识点总数上限：与 PRD 的 30 节点约束一致，到顶后先合并再导入
-pub const MAX_POINTS: i64 = 30;
-/// 新导入的知识点统一从 50 起步：既不是薄弱也不是已掌握
-pub const INITIAL_MASTERY: i64 = 50;
+/// 新导入的知识点先标为未测评（-1）：没有做过任何评分前不编造掌握度
+pub const INITIAL_MASTERY: i64 = -1;
 /// 由错题长出来的知识点从 20 起步：先天的薄弱节点，
 /// 这样复习回写一次就能看到「红 → 黄」，而不是停留在中间灰区看不出变化。
 pub const INITIAL_MASTERY_FROM_MISTAKE: i64 = 20;
@@ -44,6 +43,7 @@ pub struct KnowledgePointNode {
 pub struct KnowledgeCard {
     pub id: i64,
     pub name: String,
+    pub subject: String,
     pub key_points: Vec<String>,
     pub memory_hint: String,
     pub quiz: Vec<QuizItem>,
@@ -71,17 +71,17 @@ fn clamp_field(value: &str) -> String {
     }
 }
 
-/// 图谱节点列表：按创建顺序返回，最多 MAX_POINTS 个。
-/// 只返回当前用户名下的节点；游客（None）绑定 NULL，比较恒不成立，自然得到空列表。
+/// 图谱节点列表：按创建顺序返回当前用户名下的全部节点，不设数量上限。
+/// 游客（None）绑定 NULL，比较恒不成立，自然得到空列表。
 pub fn list_points(
     connection: &Connection,
     user_id: Option<i64>,
 ) -> Result<Vec<KnowledgePointNode>, AppError> {
     let mut statement = connection.prepare(
         "SELECT id, name, summary, mastery, mistakes_count, prerequisite_id, subject, related_ids, next_review_at \
-         FROM knowledge_points WHERE owner_user_id = ?2 ORDER BY id ASC LIMIT ?1",
+         FROM knowledge_points WHERE owner_user_id = ?1 ORDER BY id ASC",
     )?;
-    let rows = statement.query_map(params![MAX_POINTS, user_id], |row| {
+    let rows = statement.query_map([user_id], |row| {
         let related_json = row.get::<_, String>(7)?;
         Ok(KnowledgePointNode {
             id: row.get(0)?,
@@ -109,10 +109,10 @@ pub fn list_cards(
     user_id: Option<i64>,
 ) -> Result<Vec<KnowledgeCard>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT id, name, summary, memory_hint, quiz_json, source_quote, mastery, source \
-         FROM knowledge_points WHERE owner_user_id = ?2 ORDER BY id DESC LIMIT ?1",
+        "SELECT id, name, subject, summary, memory_hint, quiz_json, source_quote, mastery, source \
+         FROM knowledge_points WHERE owner_user_id = ?1 ORDER BY id DESC",
     )?;
-    let rows = statement.query_map(params![MAX_POINTS, user_id], |row| {
+    let rows = statement.query_map([user_id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
@@ -120,14 +120,15 @@ pub fn list_cards(
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
-            row.get::<_, i64>(6)?,
-            row.get::<_, String>(7)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, i64>(7)?,
+            row.get::<_, String>(8)?,
         ))
     })?;
 
     let mut cards: Vec<KnowledgeCard> = Vec::new();
     for row in rows {
-        let (id, name, summary, memory_hint, quiz_json, source_quote, mastery, source) = row?;
+        let (id, name, subject, summary, memory_hint, quiz_json, source_quote, mastery, source) = row?;
         let key_points = summary
             .lines()
             .map(|line| line.trim())
@@ -139,6 +140,7 @@ pub fn list_cards(
         cards.push(KnowledgeCard {
             id,
             name,
+            subject,
             key_points,
             memory_hint,
             quiz,
@@ -229,7 +231,7 @@ fn find_id_by_name(
     Ok(found)
 }
 
-/// 用户确认后写入知识点库：单事务完成去重、上限校验、插入与前置关系解析
+/// 用户确认后写入知识点库：单事务完成去重、插入与前置关系解析，数量不设上限
 pub fn create_cards(
     connection: &mut Connection,
     user_id: Option<i64>,
@@ -248,17 +250,12 @@ pub fn create_cards(
         ));
     }
 
-    // 上限按当前用户名下的知识点数算，别把别人的节点算进来
+    // 统计当前用户名下的知识点总数（用于回传，不设上限）
     let existing: i64 = connection.query_row(
         "SELECT COUNT(*) FROM knowledge_points WHERE owner_user_id = ?1",
         [owner_user_id],
         |row| row.get(0),
     )?;
-    if existing >= MAX_POINTS {
-        return Err(AppError::InvalidInput(format!(
-            "知识点已有 {existing} 个，达到 {MAX_POINTS} 个上限。请先在图谱里合并或删除已有节点再导入"
-        )));
-    }
 
     let now = Utc::now().to_rfc3339();
     let transaction = connection.transaction()?;
@@ -282,15 +279,6 @@ pub fn create_cards(
             skipped_names,
             total,
         });
-    }
-
-    let slots = MAX_POINTS - existing;
-    if to_insert.len() as i64 > slots {
-        // 事务里还没写过任何数据，直接放弃：既不写半批，也不静默丢卡
-        return Err(AppError::InvalidInput(format!(
-            "本次要新建 {} 个知识点，但距离 {MAX_POINTS} 个上限只剩 {slots} 个位置。请先合并已有节点再导入",
-            to_insert.len()
-        )));
     }
 
     // 第二步：插入卡片，掌握度统一从 50 起步，来源固定记为「笔记生成」
