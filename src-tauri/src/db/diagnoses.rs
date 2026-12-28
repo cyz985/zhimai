@@ -725,8 +725,15 @@ mod tests {
         request.cause_type = "心情不好".to_string();
         assert!(save_diagnosis(&mut connection, Some(1), &request).is_err());
 
+        // v4：复习计划改用三轮 AI 自测，讲解保存时允许不带自测题
         let mut request = sample_request(mistake_id);
         request.quiz.clear();
+        save_diagnosis(&mut connection, Some(1), &request).expect("空自测题应允许保存");
+
+        // 上限仍然生效：最多 2 道
+        let mut request = sample_request(mistake_id);
+        let item = request.quiz[0].clone();
+        request.quiz = vec![item.clone(), item.clone(), item];
         assert!(save_diagnosis(&mut connection, Some(1), &request).is_err());
 
         assert!(submit_review(&mut connection, Some(1), mistake_id, None, 7).is_err());

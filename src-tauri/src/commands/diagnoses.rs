@@ -172,7 +172,8 @@ pub fn ai_grade_round3(
     review_rounds::grade_round3(&context, &questions, &answers)
 }
 
-/// 用户确认后写入诊断表：讲解、复习日期、自测题与时间落在同一行#[tauri::command]
+/// 用户确认后写入诊断表：讲解、复习日期、自测题与时间落在同一行
+#[tauri::command]
 pub fn save_diagnosis(
     state: State<'_, AppState>,
     request: SaveDiagnosisRequest,
