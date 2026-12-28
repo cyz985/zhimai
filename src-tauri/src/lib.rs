@@ -22,6 +22,7 @@ pub fn run() {
     tauri::Builder::default()
         // B 站跳转：前端用 @tauri-apps/plugin-shell 的 open 打开搜索页
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // 先把 .env 读进进程环境（已有环境变量优先），再打开数据库
             ai::load_env(app.handle());

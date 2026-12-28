@@ -31,6 +31,8 @@ sha2 = "0.11"
 getrandom = "0.2"
 # B 站跳转：用系统默认浏览器打开搜索页（权限见 capabilities/default.json）
 tauri-plugin-shell = "2"
+# 用外部浏览器打开 B 站链接；桌面与安卓通用（shell 的 open 在安卓无效）
+tauri-plugin-opener = "2"
 # 离线 OCR：图片以 base64 从前端传来，这里解回字节再交给系统 OCR
 base64 = "0.22"
 
