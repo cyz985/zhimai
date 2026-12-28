@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DragEvent } from 'react'
+﻿﻿import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ChangeEvent, DragEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Toast from '../components/feedback/Toast'
 import type { ToastTone } from '../components/feedback/Toast'
@@ -7,6 +7,7 @@ import PageShell from '../components/layout/PageShell'
 import { useKnowledgePoints } from '../features/graph/useKnowledgePoints'
 import { requireLogin, useAuthState } from '../lib/auth'
 import { readDraft, writeDraft } from '../lib/draft-store'
+import { compressImageIfNeeded } from '../lib/image'
 import { confirmMistake, fetchMistakes, matchMistake, recognizeMistakeImage } from '../lib/mistakes'
 import type {
   AsyncState,
@@ -51,6 +52,11 @@ export default function MistakeNewPage() {
   const [saved, setSaved] = useState<ConfirmMistakeOutcome | null>(null)
   const [toast, setToast] = useState<{ tone: ToastTone; message: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
+  /** 手机端（粗指针或窄视口）才分「拍照识别 / 从相册选择」两个入口 */
+  const [mobileEntry] = useState(
+    () => window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768,
+  )
   const navigate = useNavigate()
   const { state: knowledgeState, reload: reloadKnowledge } = useKnowledgePoints()
   const { user, ready } = useAuthState()
@@ -125,8 +131,10 @@ export default function MistakeNewPage() {
     setPendingOcrFile(file)
     setOcrBusy(true)
     try {
-      const dataUrl = await readFileAsDataUrl(file)
-      const text = await recognizeMistakeImage(dataUrl, file.type)
+      // 手机拍的大图先压缩，识别用压缩后的这份
+      const prepared = await compressImageIfNeeded(file)
+      const dataUrl = await readFileAsDataUrl(prepared)
+      const text = await recognizeMistakeImage(dataUrl, prepared.type)
       const cleanText = text.trim()
       if (!cleanText) throw new Error('图片中没有识别出题目文字，请换一张更清晰的图片')
       setRecognized({ text: cleanText, from: file.name })
@@ -147,6 +155,14 @@ export default function MistakeNewPage() {
     event.preventDefault()
     if (ocrBusy || matching || saving) return
     const file = event.dataTransfer.files?.[0]
+    if (file) requireLogin(() => void runImageOcr(file))
+  }
+
+  /** 拍照与相册两个入口共用同一套读图识别流程 */
+  const handlePickFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    // 清空 value，同一张图可以再选一次
+    event.target.value = ''
     if (file) requireLogin(() => void runImageOcr(file))
   }
 
@@ -299,24 +315,49 @@ export default function MistakeNewPage() {
               <path d="M9 27l7-6 5 4 4.5-3.5L33 27" stroke="#B7BDB9" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
             <p className="text-body text-muted">{ocrBusy ? '正在识别题干，请保持网络连接…' : '拍照后选择图片，或把错题图片拖到这里'}</p>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={ocrBusy || matching || saving}
-            >
-              {ocrBusy ? '识别中…' : '拍照 / 选择图片'}
-            </button>
+            {mobileEntry ? (
+              <div className="flex w-full flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  className="btn-primary min-h-[44px] flex-1 justify-center"
+                  onClick={() => cameraInputRef.current?.click()}
+                  disabled={ocrBusy || matching || saving}
+                >
+                  {ocrBusy ? '识别中…' : '拍照识别'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost min-h-[44px] flex-1 justify-center"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={ocrBusy || matching || saving}
+                >
+                  从相册选择
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={ocrBusy || matching || saving}
+              >
+                {ocrBusy ? '识别中…' : '拍照 / 选择图片'}
+              </button>
+            )}
             <input
               ref={fileInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp"
               className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                if (file) requireLogin(() => void runImageOcr(file))
-              }}
+              onChange={handlePickFile}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handlePickFile}
             />
           </div>
 
@@ -751,16 +792,16 @@ export default function MistakeNewPage() {
                   value={errorType}
                   onChange={(event) => setErrorType(event.target.value as MistakeErrorType)}
                   disabled={saving}
-                  className="mt-1.5 block min-w-40 rounded-lg border border-line bg-white p-2.5 text-body text-ink"
+                  className="mt-1.5 block w-full rounded-lg border border-line bg-white p-2.5 text-body text-ink"
                 >
                   {ERROR_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
                 </select>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-ghost" onClick={() => void handleMatch()} disabled={!canMatch}>重新匹配</button>
+              <div className="flex flex-wrap gap-2 max-md:flex-col">
+                <button type="button" className="btn-ghost max-md:w-full max-md:justify-center" onClick={() => void handleMatch()} disabled={!canMatch}>重新匹配</button>
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-primary max-md:w-full max-md:justify-center"
                   onClick={() => {
                     if (matchResult.tier === 'low') requireLogin(() => void handleConfirm())
                     else void handleConfirm()

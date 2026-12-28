@@ -55,13 +55,13 @@ function StatsCards({ state }: { state: AsyncState<KnowledgePointNode[]> }) {
   ]
 
   return (
-    <section className="grid gap-3 sm:grid-cols-3" aria-label="知识点统计" aria-busy={state.status === 'loading'}>
+    <section className="grid gap-3 max-md:grid-cols-3 max-md:gap-2 sm:grid-cols-3" aria-label="知识点统计" aria-busy={state.status === 'loading'}>
       {cards.map((card) => {
         const body = (
           <>
-            <h2 className="text-body font-medium text-muted">{card.label}</h2>
+            <h2 className="text-body font-medium text-muted max-md:whitespace-nowrap max-md:text-hint">{card.label}</h2>
             <p
-              className={`text-[32px] font-semibold leading-none tracking-tight ${card.tone}`}
+              className={`text-[32px] font-semibold leading-none tracking-tight max-md:text-[24px] ${card.tone}`}
               aria-label={card.value === null ? `${card.label}暂不可用` : `${card.label}${card.value}`}
             >
               {card.value ?? '—'}
@@ -72,11 +72,11 @@ function StatsCards({ state }: { state: AsyncState<KnowledgePointNode[]> }) {
         return (
           <article key={card.label} className="card-surface stats-card">
             {card.to ? (
-              <Link to={card.to} className="flex h-full items-center justify-between gap-3 px-5 py-4">
+              <Link to={card.to} className="flex h-full items-center justify-between gap-3 px-5 py-4 max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-1.5 max-md:px-3 max-md:py-3">
                 {body}
               </Link>
             ) : (
-              <div className="flex h-full items-center justify-between gap-3 px-5 py-4">{body}</div>
+              <div className="flex h-full items-center justify-between gap-3 px-5 py-4 max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-1.5 max-md:px-3 max-md:py-3">{body}</div>
             )}
           </article>
         )
@@ -184,7 +184,7 @@ export default function GraphPage() {
   return (
     <div className="page-scene page-scene-graph min-h-full">
       <header className="border-b border-moss/20 bg-paper/70">
-        <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-4 px-6 py-5 lg:px-10">
+        <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-4 px-6 py-5 max-md:px-4 max-md:py-3 lg:px-10">
           <div className="flex items-center gap-3">
             <LogoMark />
             <p className="text-subtitle font-semibold tracking-tight">知脉 · 知识森林</p>
@@ -198,7 +198,7 @@ export default function GraphPage() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-6 py-6 lg:px-10">
+      <main className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-6 py-6 max-md:px-4 max-md:pt-4 lg:px-10">
         <StatsCards state={state} />
         <GraphPanel state={state} selectedId={selectedPoint?.id ?? null} onSelect={setSelectedPoint} onRetry={reload} isGuest={isGuest} />
       </main>

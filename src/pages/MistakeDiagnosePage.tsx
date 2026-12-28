@@ -136,8 +136,40 @@ function masteryText(value: number): string {
 }
 
 /** 历史记录：全部展开，不折叠 */
-function HistoryList({ items }: { items: ReviewRecord[] }) {
+function HistoryList({
+  items,
+  onDelete,
+}: {
+  items: ReviewRecord[]
+  onDelete: (recordId: string) => Promise<void>
+}) {
+  const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [error, setError] = useState<{ id: string; message: string } | null>(null)
+
   if (items.length === 0) return <p className="text-body text-muted">暂无记录</p>
+
+  /** 两段式删除：第一次点变成「确认删除」，再点一次才真正删 */
+  const handleDelete = (recordId: string) => {
+    if (deletingId !== null) return
+    if (confirmingId !== recordId) {
+      setConfirmingId(recordId)
+      setError(null)
+      return
+    }
+    setDeletingId(recordId)
+    onDelete(recordId)
+      .catch((failure: unknown) => {
+        setError({
+          id: recordId,
+          message: failure instanceof Error ? failure.message : '删除失败',
+        })
+      })
+      .finally(() => {
+        setConfirmingId(null)
+        setDeletingId(null)
+      })
+  }
 
   return (
     <div className="space-y-3">
@@ -145,10 +177,27 @@ function HistoryList({ items }: { items: ReviewRecord[] }) {
         <div key={record.id} className="rounded-card border border-line px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-hint text-muted">{formatMoment(record.createdAt)}</span>
-            <span className="text-hint font-semibold text-ink">
-              得分 {scoreOf(record) ?? 0} / 5
-            </span>
+            <div className="ml-auto flex items-center gap-3">
+              <span className="text-hint font-semibold text-ink">
+                得分 {scoreOf(record) ?? 0} / 5
+              </span>
+              <button
+                type="button"
+                className="text-hint text-mastery-red hover:underline disabled:opacity-50"
+                onClick={() => handleDelete(record.id)}
+                disabled={deletingId !== null}
+              >
+                {deletingId === record.id
+                  ? '删除中…'
+                  : confirmingId === record.id
+                    ? '确认删除'
+                    : '删除'}
+              </button>
+            </div>
           </div>
+          {error?.id === record.id ? (
+            <p className="mt-1 text-hint text-mastery-red">删除失败：{error.message}</p>
+          ) : null}
           {(record.questions ?? []).map((question, index) => (
             <div key={index} className="mt-3">
               <p className="text-body leading-6 text-ink">
@@ -193,6 +242,16 @@ export default function MistakeDiagnosePage() {
   const [reviewing, setReviewing] = useState(false)
   /** 做题记录永久留在本地，按 mistakeId 天然隔离 */
   const [records, setRecords] = useState<ReviewRecord[]>([])
+  /** 删除单条复习记录：本地存不下时把错误抛给弹窗里显示 */
+  const handleDeleteRecord = useCallback(
+    async (recordId: string) => {
+      const next = records.filter((record) => record.id !== recordId)
+      if (next.length === 0) window.localStorage.removeItem(recordsKey(mistakeId))
+      else window.localStorage.setItem(recordsKey(mistakeId), JSON.stringify(next))
+      setRecords(next)
+    },
+    [mistakeId, records],
+  )
   const [selfReviewed, setSelfReviewed] = useState(false)
   const [errorSaving, setErrorSaving] = useState(false)
   /** 跳外部搜索时禁用按钮，避免连点开出多个标签页 */
@@ -934,7 +993,10 @@ export default function MistakeDiagnosePage() {
 
             <div className="px-5 py-4">
               {round1HistoryOpen ? (
-                <HistoryList items={records.filter((record) => record.round === 1)} />
+                <HistoryList
+                  items={records.filter((record) => record.round === 1)}
+                  onDelete={handleDeleteRecord}
+                />
               ) : (
                 <>
               {quizState.status === 'loading' ? <p className="text-body text-muted">正在出题…</p> : null}
@@ -1212,7 +1274,10 @@ export default function MistakeDiagnosePage() {
 
             <div className="px-5 py-4">
               {testHistoryOpen ? (
-                <HistoryList items={records.filter((record) => record.round === 3)} />
+                <HistoryList
+                  items={records.filter((record) => record.round === 3)}
+                  onDelete={handleDeleteRecord}
+                />
               ) : (
                 <>
               {testQuizState.status === 'loading' ? <p className="text-body text-muted">正在出题…</p> : null}

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+﻿﻿import { useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
 
 interface NoteDropZoneProps {
@@ -11,6 +11,11 @@ interface NoteDropZoneProps {
 /** 笔记图片上传区：只负责选文件，读图与调模型由页面完成 */
 export default function NoteDropZone({ busy, previewUrl, onSelectFile }: NoteDropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
+  /** 手机端（粗指针或窄视口）才分「拍照识别 / 从相册选择」两个入口 */
+  const [mobileEntry] = useState(
+    () => window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768,
+  )
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -41,9 +46,20 @@ export default function NoteDropZone({ busy, previewUrl, onSelectFile }: NoteDro
               className="max-h-64 w-auto max-w-full rounded-lg border border-line object-contain"
             />
             <p className="text-body text-muted">{busy ? '正在识别图片…' : '已上传图片'}</p>
-            <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
-              重新选择
-            </button>
+            {mobileEntry ? (
+              <div className="flex w-full flex-wrap justify-center gap-2">
+                <button type="button" className="btn-primary min-h-[44px] flex-1 justify-center" onClick={() => cameraRef.current?.click()} disabled={busy}>
+                  拍照识别
+                </button>
+                <button type="button" className="btn-ghost min-h-[44px] flex-1 justify-center" onClick={() => inputRef.current?.click()} disabled={busy}>
+                  从相册选择
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
+                重新选择
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -53,15 +69,34 @@ export default function NoteDropZone({ busy, previewUrl, onSelectFile }: NoteDro
               <path d="M9 27l7-6 5 4 4.5-3.5L33 27" stroke="#B7BDB9" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
             <p className="text-body text-muted">{busy ? '正在识别图片…' : '上传图片'}</p>
-            <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
-              选择图片
-            </button>
+            {mobileEntry ? (
+              <div className="flex w-full flex-wrap justify-center gap-2">
+                <button type="button" className="btn-primary min-h-[44px] flex-1 justify-center" onClick={() => cameraRef.current?.click()} disabled={busy}>
+                  拍照识别
+                </button>
+                <button type="button" className="btn-ghost min-h-[44px] flex-1 justify-center" onClick={() => inputRef.current?.click()} disabled={busy}>
+                  从相册选择
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
+                选择图片
+              </button>
+            )}
           </>
         )}
         <input
           ref={inputRef}
           type="file"
           accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={handleChange}
+        />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
           className="hidden"
           onChange={handleChange}
         />

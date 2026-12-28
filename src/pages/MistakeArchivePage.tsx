@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import PageShell from '../components/layout/PageShell'
 import { useAuthState } from '../lib/auth'
-import { fetchMistakes } from '../lib/mistakes'
+import { deleteMistake, fetchMistakes } from '../lib/mistakes'
 import type { AsyncState, MistakeRecord } from '../lib/types'
 
 function formatTime(value: string): string {
@@ -16,6 +16,9 @@ export default function MistakeArchivePage() {
   const [state, setState] = useState<AsyncState<MistakeRecord[]>>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null)
+  const [confirmingId, setConfirmingId] = useState<number | null>(null)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [deleteError, setDeleteError] = useState<{ id: number; message: string } | null>(null)
 
   const isGuest = ready && user === null
 
@@ -51,6 +54,41 @@ export default function MistakeArchivePage() {
   })
   const subjects = [...groups.entries()]
   const currentRecords = selectedSubject === null ? [] : groups.get(selectedSubject) ?? []
+
+  /** 两段式删除：第一次点变成「确认删除」，再点一次才真正删 */
+  const handleDeleteClick = (record: MistakeRecord) => {
+    if (deletingId !== null) return
+    if (confirmingId !== record.id) {
+      setConfirmingId(record.id)
+      setDeleteError(null)
+      return
+    }
+    setDeletingId(record.id)
+    deleteMistake(record.id)
+      .then(() => {
+        try {
+          window.localStorage.removeItem(`zhimai.review-records:${record.id}`)
+        } catch {
+          // 本地复习记录清不掉不影响删除结果
+        }
+        const remaining = records.filter((item) => item.id !== record.id)
+        setState({ status: 'success', data: remaining })
+        const subject = record.subject?.trim() || '未分类'
+        if (!remaining.some((item) => (item.subject?.trim() || '未分类') === subject)) {
+          setSelectedSubject(null)
+        }
+      })
+      .catch((error: unknown) => {
+        setDeleteError({
+          id: record.id,
+          message: error instanceof Error ? error.message : '删除失败',
+        })
+      })
+      .finally(() => {
+        setConfirmingId(null)
+        setDeletingId(null)
+      })
+  }
 
   return (
     <PageShell
@@ -106,12 +144,31 @@ export default function MistakeArchivePage() {
                   <span>错因：{record.errorType ?? '未填写'}</span>
                   <span>录入时间：{formatTime(record.createdAt)}</span>
                 </div>
-                <Link
-                  to={`/mistakes/${record.id}/diagnose`}
-                  className="mt-3 inline-flex text-hint text-primary transition-colors hover:text-primary-dark"
-                >
-                  讲解与复习 →
-                </Link>
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <Link
+                    to={`/mistakes/${record.id}/diagnose`}
+                    className="inline-flex text-hint text-primary transition-colors hover:text-primary-dark"
+                  >
+                    讲解与复习 →
+                  </Link>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      className="text-hint text-mastery-red hover:underline disabled:opacity-50"
+                      onClick={() => handleDeleteClick(record)}
+                      disabled={deletingId !== null}
+                    >
+                      {deletingId === record.id
+                        ? '删除中…'
+                        : confirmingId === record.id
+                          ? '确认删除'
+                          : '删除'}
+                    </button>
+                    {deleteError?.id === record.id ? (
+                      <p className="text-hint text-mastery-red">删除失败：{deleteError.message}</p>
+                    ) : null}
+                  </div>
+                </div>
               </article>
             ))}
           </div>

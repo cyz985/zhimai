@@ -24,7 +24,7 @@ export default function PageShell({ title, description, backTo, actions, scene, 
   return (
     <div className={`flex min-h-full flex-col ${sceneClass}`}>
       <header className="border-b border-moss/20 bg-paper/70">
-        <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-10 py-5">
+        <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-10 py-5 max-md:px-4 max-md:py-3">
           {backTo ? (
             <Link
               to={backTo.to}
@@ -55,7 +55,7 @@ export default function PageShell({ title, description, backTo, actions, scene, 
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1180px] flex-1 px-10 py-8">{children}</main>
+      <main className="mx-auto w-full max-w-[1180px] flex-1 px-10 py-8 max-md:px-4 max-md:pt-4">{children}</main>
     </div>
   )
 }

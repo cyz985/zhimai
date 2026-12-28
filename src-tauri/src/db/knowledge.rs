@@ -422,3 +422,187 @@ pub fn list_due_reviews(
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
+
+/// 删除知识点的结果：带回被一起删掉的错题 id，前端据此清掉本地复习记录
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePointOutcome {
+    pub deleted_mistake_ids: Vec<i64>,
+}
+
+/// 删除知识点：连带删除它下面的错题与诊断，并摘掉其他知识点指向它的关系
+pub fn delete_point(
+    connection: &mut Connection,
+    user_id: Option<i64>,
+    point_id: i64,
+) -> Result<DeletePointOutcome, AppError> {
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能删除知识点".to_string(),
+        ));
+    };
+    let transaction = connection.transaction()?;
+
+    let exists = transaction
+        .query_row(
+            "SELECT id FROM knowledge_points WHERE id = ?1 AND owner_user_id = ?2",
+            params![point_id, owner_user_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(AppError::InvalidInput(
+            "这个知识点不存在，或不属于当前账号".to_string(),
+        ));
+    }
+
+    let mut deleted_mistake_ids: Vec<i64> = Vec::new();
+    {
+        let mut statement = transaction.prepare(
+            "SELECT id FROM mistakes WHERE knowledge_point_id = ?1 AND owner_user_id = ?2 ORDER BY id",
+        )?;
+        let rows = statement.query_map(params![point_id, owner_user_id], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        for row in rows {
+            deleted_mistake_ids.push(row?);
+        }
+    }
+
+    transaction.execute(
+        "DELETE FROM diagnoses WHERE owner_user_id = ?2 AND mistake_id IN \
+         (SELECT id FROM mistakes WHERE knowledge_point_id = ?1 AND owner_user_id = ?2)",
+        params![point_id, owner_user_id],
+    )?;
+    transaction.execute(
+        "DELETE FROM mistakes WHERE knowledge_point_id = ?1 AND owner_user_id = ?2",
+        params![point_id, owner_user_id],
+    )?;
+
+    // 其他知识点的相邻关系里摘掉它，前置指向它的置空
+    let related_rows: Vec<(i64, String)> = {
+        let mut statement = transaction.prepare(
+            "SELECT id, related_ids FROM knowledge_points WHERE owner_user_id = ?1 AND id <> ?2",
+        )?;
+        let rows = statement.query_map(params![owner_user_id, point_id], |row| {
+            let related: Option<String> = row.get(1)?;
+            Ok((row.get::<_, i64>(0)?, related.unwrap_or_default()))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, related_json) in related_rows {
+        let Ok(mut ids) = serde_json::from_str::<Vec<i64>>(&related_json) else {
+            continue;
+        };
+        let before = ids.len();
+        ids.retain(|value| *value != point_id);
+        if ids.len() == before {
+            continue;
+        }
+        let serialized = serde_json::to_string(&ids)
+            .map_err(|error| AppError::Application(format!("相邻知识点序列化失败：{error}")))?;
+        transaction.execute(
+            "UPDATE knowledge_points SET related_ids = ?1 WHERE id = ?2 AND owner_user_id = ?3",
+            params![serialized, id, owner_user_id],
+        )?;
+    }
+    transaction.execute(
+        "UPDATE knowledge_points SET prerequisite_id = NULL WHERE prerequisite_id = ?1 AND owner_user_id = ?2",
+        params![point_id, owner_user_id],
+    )?;
+    transaction.execute(
+        "DELETE FROM knowledge_points WHERE id = ?1 AND owner_user_id = ?2",
+        params![point_id, owner_user_id],
+    )?;
+
+    transaction.commit()?;
+    Ok(DeletePointOutcome {
+        deleted_mistake_ids,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> Connection {
+        let mut connection = Connection::open_in_memory().expect("打开内存数据库");
+        super::super::migrate(&mut connection).expect("执行迁移");
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .expect("开启外键");
+        connection
+    }
+
+    fn insert_point(
+        connection: &Connection,
+        name: &str,
+        prerequisite_id: Option<i64>,
+        related_ids: &str,
+    ) -> i64 {
+        connection
+            .execute(
+                "INSERT INTO knowledge_points \
+                 (name, summary, source, prerequisite_id, related_ids, created_at, updated_at, owner_user_id) \
+                 VALUES (?1, '核心要点', 'note', ?2, ?3, '2026-01-01', '2026-01-01', 1)",
+                params![name, prerequisite_id, related_ids],
+            )
+            .expect("写入测试知识点");
+        connection.last_insert_rowid()
+    }
+
+    #[test]
+    fn deleting_point_removes_mistakes_and_clears_relations() {
+        let mut connection = setup();
+        let a = insert_point(&connection, "A", None, "[]");
+        let related = format!("[{a}]");
+        let b = insert_point(&connection, "B", Some(a), &related);
+        connection
+            .execute(
+                "INSERT INTO mistakes (content, knowledge_point_id, status, created_at, owner_user_id) \
+                 VALUES ('题干', ?1, 'attached', '2026-01-01', 1)",
+                [a],
+            )
+            .expect("写入测试错题");
+        let mistake_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO diagnoses (mistake_id, understanding_score, mastery_before, mastery_after, created_at, owner_user_id) \
+                 VALUES (?1, 0, 50, 50, '2026-01-01', 1)",
+                [mistake_id],
+            )
+            .expect("写入测试诊断");
+
+        let outcome = delete_point(&mut connection, Some(1), a).expect("删除知识点");
+        assert_eq!(outcome.deleted_mistake_ids, vec![mistake_id]);
+
+        let (points, mistakes, diagnoses, prerequisite, related_ids): (
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+            String,
+        ) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM knowledge_points WHERE id = ?1), \
+                        (SELECT COUNT(*) FROM mistakes), \
+                        (SELECT COUNT(*) FROM diagnoses), \
+                        (SELECT prerequisite_id FROM knowledge_points WHERE id = ?2), \
+                        (SELECT related_ids FROM knowledge_points WHERE id = ?2)",
+                params![a, b],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("读取删除结果");
+        assert_eq!((points, mistakes, diagnoses), (0, 0, 0));
+        assert!(prerequisite.is_none());
+        assert_eq!(related_ids, "[]");
+    }
+}

@@ -60,6 +60,16 @@ pub fn list_mistakes(state: State<'_, AppState>) -> Result<Vec<MistakeRecord>, A
     mistakes::list_mistakes(&connection, get_current_user_id())
 }
 
+/// 删除错题：连带删除它的诊断，并把所属知识点的错题数减一
+#[tauri::command]
+pub fn delete_mistake(state: State<'_, AppState>, mistake_id: i64) -> Result<(), AppError> {
+    let mut connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    mistakes::delete_mistake(&mut connection, get_current_user_id(), mistake_id)
+}
+
 /// 记录用户选择的错因，只更新这一列
 #[tauri::command]
 pub fn set_mistake_error_type(

@@ -2,7 +2,9 @@ use tauri::State;
 
 use crate::ai::structure::NoteCardDraft;
 use crate::commands::auth::get_current_user_id;
-use crate::db::knowledge::{self, CreateCardsOutcome, KnowledgeCard, KnowledgePointNode};
+use crate::db::knowledge::{
+    self, CreateCardsOutcome, DeletePointOutcome, KnowledgeCard, KnowledgePointNode,
+};
 use crate::error::AppError;
 use crate::AppState;
 
@@ -26,6 +28,19 @@ pub fn list_knowledge_cards(state: State<'_, AppState>) -> Result<Vec<KnowledgeC
         .lock()
         .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
     knowledge::list_cards(&connection, get_current_user_id())
+}
+
+/// 删除知识点：连带删除它下面的错题与诊断，并清理其他知识点指向它的关系
+#[tauri::command]
+pub fn delete_knowledge_point(
+    state: State<'_, AppState>,
+    point_id: i64,
+) -> Result<DeletePointOutcome, AppError> {
+    let mut connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Application("数据库连接暂时不可用".to_string()))?;
+    knowledge::delete_point(&mut connection, get_current_user_id(), point_id)
 }
 
 /// 用户确认后把知识卡写入知识点库（单事务，失败回滚）

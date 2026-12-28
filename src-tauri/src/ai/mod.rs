@@ -34,8 +34,8 @@ const VISION_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// 上游错误摘要长度，避免把整段 HTML 错误页抛给用户
 const ERROR_SNIPPET: usize = 300;
-/// 识别业务的等待上限：用户等超过 5 秒就该拿到明确说法，而不是一直转圈
-const OCR_TIMEOUT: Duration = Duration::from_secs(5);
+/// 识别业务的等待上限：给图片上传与模型推理留出时间，避免正常图片被误判为模糊
+const OCR_TIMEOUT: Duration = Duration::from_secs(10);
 /// 识别不出可确认文字时的统一提示，前端原样展示给用户
 const BLURRY_MESSAGE: &str = "图片模糊，暂时无法识别";
 /// 提示词要求模型在整张图都不可辨认时只回这一句标记（与提示词里的字面量保持一致）
@@ -396,6 +396,8 @@ async fn describe_image_cloud(
     let payload = json!({
         "model": model,
         "stream": false,
+        // 识别任务要稳定复述原文：温度拉到 0，减少模型自由发挥与编造文字
+        "temperature": 0,
         "messages": [{
             "role": "user",
             "content": [

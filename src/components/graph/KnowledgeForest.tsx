@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react'
+import type { CSSProperties, KeyboardEvent } from 'react'
 import { MASTERY_BAND_HEX, isUnassessed, masteryBand } from '../../lib/constants'
 import type { KnowledgePointNode } from '../../lib/types'
 
@@ -337,11 +337,25 @@ export default function KnowledgeForest({ points, selectedId, onSelect }: Knowle
 
   return (
     <div className="forest-scroll" aria-label="按学科分组的知识森林">
+      {/* 手机端的横滑对齐点：每棵树一个，桌面端隐藏（display: none） */}
+      {groups.map((group, index) => (
+        <div
+          key={`snap-${group.subject}`}
+          className="forest-snap"
+          style={{ left: `calc(${index * 90}vw + 12px)` }}
+          aria-hidden="true"
+        />
+      ))}
       <svg
         viewBox={`0 0 ${forestWidth} ${TREE_HEIGHT}`}
         width={forestWidth}
-        style={{ width: `clamp(${minimumWidth}px, 100%, ${forestWidth}px)` }}
-        className="relative z-[1] mx-auto block h-auto max-w-none"
+        style={
+          {
+            width: `clamp(${minimumWidth}px, 100%, ${forestWidth}px)`,
+            '--tree-count': groups.length,
+          } as CSSProperties
+        }
+        className="forest-svg relative z-[1] mx-auto block h-auto max-w-none"
         role="group"
         aria-label={`知识森林，共 ${groups.length} 个学科、${points.length} 个知识点`}
       >

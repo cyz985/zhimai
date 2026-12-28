@@ -166,6 +166,53 @@ pub fn update_error_type(
     Ok(())
 }
 
+/// 删除一道错题及其诊断，并把所属知识点的错题计数减一
+pub fn delete_mistake(
+    connection: &mut Connection,
+    user_id: Option<i64>,
+    mistake_id: i64,
+) -> Result<(), AppError> {
+    let Some(owner_user_id) = user_id else {
+        return Err(AppError::InvalidInput(
+            "当前是游客模式，登录后才能删除错题".to_string(),
+        ));
+    };
+    let now = Utc::now().to_rfc3339();
+    let transaction = connection.transaction()?;
+
+    let point_id = transaction
+        .query_row(
+            "SELECT knowledge_point_id FROM mistakes WHERE id = ?1 AND owner_user_id = ?2",
+            params![mistake_id, owner_user_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            AppError::InvalidInput("这道错题不存在，或不属于当前账号".to_string())
+        })?;
+
+    transaction.execute(
+        "DELETE FROM diagnoses WHERE mistake_id = ?1 AND owner_user_id = ?2",
+        params![mistake_id, owner_user_id],
+    )?;
+    transaction.execute(
+        "DELETE FROM mistakes WHERE id = ?1 AND owner_user_id = ?2",
+        params![mistake_id, owner_user_id],
+    )?;
+    if let Some(point_id) = point_id {
+        transaction.execute(
+            "UPDATE knowledge_points \
+             SET mistakes_count = CASE WHEN mistakes_count > 0 THEN mistakes_count - 1 ELSE 0 END, \
+                 updated_at = ?3 \
+             WHERE id = ?1 AND owner_user_id = ?2",
+            params![point_id, owner_user_id, now],
+        )?;
+    }
+
+    transaction.commit()?;
+    Ok(())
+}
+
 /// 创建错题来源的新知识点；调用者必须已经开启事务。
 fn create_point_from_mistake(
     connection: &Connection,
@@ -396,6 +443,45 @@ mod tests {
             )
             .expect("读取错题和计数");
         assert_eq!((count, mistakes_count), (1, 1));
+    }
+
+    #[test]
+    fn deleting_mistake_removes_diagnosis_and_decrements_count() {
+        let mut connection = setup();
+        let point_id = insert_point(&connection, "二叉树");
+        let outcome = confirm_mistake(&mut connection, Some(1), request(Some(point_id)))
+            .expect("确认挂到已有知识点");
+        let mistake_id = outcome.mistake.id;
+        connection
+            .execute(
+                "INSERT INTO diagnoses (mistake_id, understanding_score, mastery_before, mastery_after, created_at, owner_user_id) \
+                 VALUES (?1, 0, 50, 50, '2026-01-01', 1)",
+                [mistake_id],
+            )
+            .expect("写入测试诊断");
+
+        // 别人删不动，数据必须原样保留
+        assert!(delete_mistake(&mut connection, Some(2), mistake_id).is_err());
+        let before: (i64, i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM mistakes), (SELECT COUNT(*) FROM diagnoses), \
+                 (SELECT mistakes_count FROM knowledge_points WHERE id = ?1)",
+                [point_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("读取删除前计数");
+        assert_eq!(before, (1, 1, 1));
+
+        delete_mistake(&mut connection, Some(1), mistake_id).expect("本人删除错题");
+        let after: (i64, i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM mistakes), (SELECT COUNT(*) FROM diagnoses), \
+                 (SELECT mistakes_count FROM knowledge_points WHERE id = ?1)",
+                [point_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("读取删除后计数");
+        assert_eq!(after, (0, 0, 0));
     }
 
     #[test]

@@ -8,6 +8,7 @@ import PageShell from '../components/layout/PageShell'
 import { AiError, describeImageWithQwen } from '../lib/ai'
 import { requireLogin } from '../lib/auth'
 import { readDraft, writeDraft } from '../lib/draft-store'
+import { compressImageIfNeeded } from '../lib/image'
 import { createKnowledgeCards, structureNote } from '../lib/knowledge'
 import type { CreateCardsOutcome, NoteCardDraft } from '../lib/types'
 
@@ -77,9 +78,11 @@ export default function NoteImportPage() {
 
     setBusy('image')
     try {
-      const dataUrl = await readFileAsDataUrl(file)
+      // 手机拍的大图先压缩，识别与预览共用同一份
+      const prepared = await compressImageIfNeeded(file)
+      const dataUrl = await readFileAsDataUrl(prepared)
       setPreviewUrl(dataUrl)
-      const reply = await describeImageWithQwen({ base64: dataUrl, mimeType: file.type })
+      const reply = await describeImageWithQwen({ base64: dataUrl, mimeType: prepared.type })
       if (mode === 'note') {
         const cleanText = reply.trim().slice(0, MAX_CHARS)
         setLastOcrText(cleanText)

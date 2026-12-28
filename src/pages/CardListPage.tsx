@@ -4,12 +4,50 @@ import PageShell from '../components/layout/PageShell'
 import { useKnowledgeCards } from '../features/graph/useKnowledgeCards'
 import { openAuthDialog, useAuthState } from '../lib/auth'
 import { MASTERY_BAND_HEX, MASTERY_BAND_LABEL, isUnassessed, masteryBand } from '../lib/constants'
+import { deleteKnowledgePoint } from '../lib/knowledge'
 import type { AsyncState, KnowledgeCard } from '../lib/types'
 
 /** 单张知识卡：只接收 props，不发请求，列表数据由页面统一取 */
-function KnowledgeCardItem({ card, highlighted }: { card: KnowledgeCard; highlighted: boolean }) {
+function KnowledgeCardItem({
+  card,
+  highlighted,
+  onDeleted,
+}: {
+  card: KnowledgeCard
+  highlighted: boolean
+  onDeleted: () => void
+}) {
   const band = masteryBand(card.mastery)
   const unassessed = isUnassessed(card.mastery)
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  /** 两段式删除：第一次点变成「确认删除」，再点一次才真正删 */
+  const handleDelete = () => {
+    if (deleting) return
+    if (!confirming) {
+      setConfirming(true)
+      setError(null)
+      return
+    }
+    setDeleting(true)
+    deleteKnowledgePoint(card.id)
+      .then((outcome) => {
+        outcome.deletedMistakeIds.forEach((id) => {
+          try {
+            window.localStorage.removeItem(`zhimai.review-records:${id}`)
+          } catch {
+            // 本地复习记录清不掉不影响删除结果
+          }
+        })
+        onDeleted()
+      })
+      .catch((failure: unknown) => {
+        setError(failure instanceof Error ? failure.message : '删除失败')
+      })
+      .finally(() => setDeleting(false))
+  }
 
   return (
     <article id={`card-${card.id}`} className={`card-surface flex flex-col p-5${highlighted ? ' is-focused' : ''}`}>
@@ -74,6 +112,18 @@ function KnowledgeCardItem({ card, highlighted }: { card: KnowledgeCard; highlig
       {card.sourceQuote ? (
         <p className="mt-3 border-t border-line pt-2 text-hint text-muted">笔记原句：{card.sourceQuote}</p>
       ) : null}
+
+      <div className="mt-4 flex items-center justify-end gap-3 border-t border-line pt-3">
+        <button
+          type="button"
+          className="text-hint text-mastery-red hover:underline disabled:opacity-50"
+          onClick={handleDelete}
+          disabled={deleting}
+        >
+          {deleting ? '删除中…' : confirming ? '确认删除' : '删除'}
+        </button>
+      </div>
+      {error ? <p className="mt-1 text-hint text-mastery-red">删除失败：{error}</p> : null}
     </article>
   )
 }
@@ -207,7 +257,15 @@ export default function CardListPage() {
 
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             {currentCards.map((card) => (
-              <KnowledgeCardItem key={card.id} card={card} highlighted={focusedId === card.id} />
+              <KnowledgeCardItem
+                key={card.id}
+                card={card}
+                highlighted={focusedId === card.id}
+                onDeleted={() => {
+                  if (currentCards.length <= 1) navigate('/cards')
+                  else reload()
+                }}
+              />
             ))}
           </div>
         </div>

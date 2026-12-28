@@ -39,6 +39,18 @@ export async function createKnowledgeCards(cards: NoteCardDraft[]): Promise<Crea
   }
 }
 
+/** 删除知识点：后端连带删除下面的错题与诊断，并返回这些错题 id */
+export async function deleteKnowledgePoint(
+  pointId: number,
+): Promise<{ deletedMistakeIds: number[] }> {
+  assertRuntime()
+  try {
+    return await invoke<{ deletedMistakeIds: number[] }>('delete_knowledge_point', { pointId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
 /** 图谱节点列表：首页据此渲染节点与前置连线 */
 export async function fetchKnowledgePoints(): Promise<KnowledgePointNode[]> {
   assertRuntime()

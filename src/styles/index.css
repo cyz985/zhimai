@@ -1103,3 +1103,210 @@
     transform: translateY(0);
   }
 }
+
+/* ══ 移动端适配 ══════════════════════════════════════════════════════
+   除「触屏悬停」外，全部写在 max-width: 767px 里；
+   桌面端（≥768px）的样式、坐标、动效一律不改。 */
+
+/* 手机端横滑对齐点：只在移动端露出，桌面端完全隐藏 */
+.forest-snap {
+  display: none;
+}
+
+/* 触屏设备：hover 会粘住，去掉位移/阴影悬停反馈，改成按下轻反馈 */
+@media (hover: none) {
+  .btn-primary:hover,
+  .btn-ghost:hover,
+  .cover-skip:hover,
+  .stats-card:hover {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .btn-primary:active,
+  .btn-ghost:active {
+    transform: scale(0.985);
+  }
+}
+
+@media (max-width: 767px) {
+  /* 只禁止 body 横向溢出，内部横滑容器照旧 */
+  body {
+    overflow-x: hidden;
+  }
+
+  /* 输入控件 ≥16px：聚焦时 iOS 不再自动放大页面 */
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  /* 可点元素 44px 触摸区 */
+  button,
+  [href].btn-primary,
+  [href].btn-ghost,
+  .btn-primary,
+  .btn-ghost {
+    min-height: 44px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select {
+    min-height: 44px;
+  }
+
+  /* 刘海屏安全区：顶部给头部，底部给主容器 */
+  .page-scene > header {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .page-scene main {
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  /* 长文本（知识点名、题干、OCR 结果、报错）不撑出横向滚动条 */
+  body,
+  .card-surface {
+    overflow-wrap: anywhere;
+  }
+
+  /* 横向排列的筛选标签/页签：允许横滑，不挤成多行 */
+  .chip-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .chip-row > * {
+    flex: 0 0 auto;
+  }
+
+  /* ── 知脉开场封面：只改定位与背景裁切，动画和字体保持电脑端原样 ── */
+  .cover-screen {
+    height: 100dvh;
+  }
+
+  /* 竖屏按高度铺满、水平居中略偏下，只露画面中间那棵树，四周不留白 */
+  .cover-photo {
+    background-size: auto 118%;
+    background-position: 50% 62%;
+  }
+
+  .cover-cloud-1 { top: 4%; width: 58%; height: 12%; }
+  .cover-cloud-2 { top: 14%; width: 46%; height: 9%; }
+  .cover-cloud-3 { top: 8%; width: 64%; height: 13%; }
+
+  /* 树冠摇叶贴住中间那棵树的树冠 */
+  .cover-canopy-leaf { width: 22px; }
+  .cover-canopy-leaf-1 { left: 30%; top: 30%; }
+  .cover-canopy-leaf-2 { left: 49%; top: 24%; width: 20px; }
+  .cover-canopy-leaf-3 { left: 66%; top: 32%; width: 24px; }
+
+  .cover-copy {
+    top: 52%;
+    width: 92vw;
+  }
+
+  .cover-title {
+    font-size: clamp(64px, 22vw, 104px);
+    letter-spacing: 0.06em;
+    -webkit-text-stroke: 3.5px rgba(255, 254, 244, 0.92);
+  }
+
+  .cover-subtitle {
+    margin-top: 14px;
+    font-size: clamp(15px, 4.2vw, 19px);
+    letter-spacing: 0.08em;
+  }
+
+  /* 飘落主叶：尺寸按宽度比例缩，轨迹见下方手机端 keyframes，起点仍对齐光线 */
+  .cover-fallen-leaf {
+    width: 12vw;
+    animation-name: cover-leaf-fall-mobile;
+  }
+
+  /* 进入按钮与跳过：距底部 ≥24px + 安全区，不出屏 */
+  .cover-enter {
+    bottom: calc(24px + env(safe-area-inset-bottom));
+    font-size: clamp(16px, 4vw, 19px);
+  }
+
+  .cover-skip {
+    top: calc(12px + env(safe-area-inset-top));
+    right: 12px;
+  }
+
+  /* 知识森林：一棵树一屏，可横滑并按树吸附 */
+  .forest-scroll {
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 12px;
+  }
+
+  .forest-svg {
+    /* 每棵树占 90vw，等比缩放不拉伸 */
+    width: calc(var(--tree-count) * 90vw) !important;
+  }
+
+  .forest-snap {
+    display: block;
+    position: absolute;
+    top: 0;
+    width: 90vw;
+    height: 100%;
+    scroll-snap-align: center;
+    pointer-events: none;
+  }
+
+  /* 养护单：手机端改底部抽屉，宽度占满、贴边、内部滚动 */
+  .prescription-panel {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100vw;
+    max-height: 86dvh;
+    border-radius: 16px 16px 0 0;
+    transform: translateY(12px);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .prescription-panel.is-open {
+    transform: translateY(0);
+  }
+
+  /* 第一/二/三轮复习弹窗：手机端全屏，头部按钮始终可见 */
+  .review-dialog {
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    transform: none;
+    padding-top: env(safe-area-inset-top);
+    overscroll-behavior: contain;
+  }
+
+  .review-dialog.is-open {
+    transform: none;
+  }
+}
+
+/* 手机端飘落轨迹：与桌面 keyframes 同一节奏、同一停留点，
+   只把按 1272px 画幅写的水平位移换算成 vw，叶尖仍扫过标题区 */
+@keyframes cover-leaf-fall-mobile {
+  0%   { opacity: 0; transform: translate3d(-1.4vw, 0, 0) scale(0.28); }
+  4%   { opacity: 1; }
+  20%  { transform: translate3d(4.9vw, 3vh, 0) scale(0.52); }
+  30%  { transform: translate3d(-0.6vw, 6vh, 0) scale(0.64); }
+  42%  { transform: translate3d(16.7vw, 8.5vh, 0) scale(0.82); }
+  52%  { transform: translate3d(23.6vw, 13vh, 0) scale(1.06); }
+  62%  { transform: translate3d(29.9vw, 16vh, 0) scale(1.35); }
+  72%  { transform: translate3d(42.5vw, 30vh, 0) scale(1.12); }
+  80%  { transform: translate3d(58.2vw, 52vh, 0) scale(0.92); }
+  88%  { opacity: 0.95; transform: translate3d(78.6vw, 68vh, 0) scale(0.82); }
+  94%  { opacity: 0.85; transform: translate3d(81.1vw, 36vh, 0) scale(0.68); }
+  100% { opacity: 0; transform: translate3d(86.6vw, 13vh, 0) scale(0.5); }
+}

@@ -66,6 +66,16 @@ export async function fetchMistakes(): Promise<MistakeRecord[]> {
   }
 }
 
+/** 删除一道错题：后端会连带删除诊断并回退知识点错题数 */
+export async function deleteMistake(mistakeId: number): Promise<void> {
+  assertRuntime()
+  try {
+    await invoke<void>('delete_mistake', { mistakeId })
+  } catch (error) {
+    throw new Error(toMessage(error))
+  }
+}
+
 /** 用户选定错因后写入，之后页面只显示结果 */
 export async function setMistakeErrorType(mistakeId: number, errorType: string): Promise<void> {
   assertRuntime()
