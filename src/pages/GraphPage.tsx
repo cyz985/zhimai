@@ -49,8 +49,8 @@ function StatsCards({ state }: { state: AsyncState<KnowledgePointNode[]> }) {
   ).length
   const planCount = points.filter((point) => point.nextReviewAt !== null).length
   const cards: StatsCard[] = [
-    { label: '基础知识点', value: ready ? basicCount : null, tone: 'text-forest' },
-    { label: '薄弱知识点', value: ready ? weakCount : null, tone: 'text-clay' },
+    { label: '基础知识点', value: ready ? basicCount : null, tone: 'text-forest', to: '/points/basic' },
+    { label: '薄弱知识点', value: ready ? weakCount : null, tone: 'text-clay', to: '/points/weak' },
     { label: '待复习知识点', value: ready ? planCount : null, tone: 'text-amber-soft', to: '/review' },
   ]
 
@@ -123,11 +123,11 @@ function GraphPanel({ state, selectedId, onSelect, onRetry, isGuest }: GraphPane
         <div className="relative z-[1] flex flex-col items-center text-center">
           <EmptyForest />
           <h2 className="mt-5 text-subtitle font-semibold">{isGuest ? '登录后查看你的知识点' : '知识森林还在等待第一颗种子'}</h2>
-          <p className="mt-2 max-w-[460px] text-body text-muted">
-            {isGuest
-              ? '游客可以自由逛逛界面；这里不展示 demo 或其他账号的数据。登录后，你的知识图谱与待复习内容才会出现在这里。'
-              : '拍下第一页笔记，知识点会长成叶片；做题出错后把错题挂上来，叶片会随真实掌握度变化。'}
-          </p>
+          {isGuest ? (
+            <p className="mt-2 max-w-[460px] text-body text-muted">
+              游客可以自由逛逛界面；这里不展示 demo 或其他账号的数据。登录后，你的知识图谱与待复习内容才会出现在这里。
+            </p>
+          ) : null}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             {isGuest ? (
               <button type="button" className="btn-primary" onClick={() => openAuthDialog()}>登录/注册</button>

@@ -130,7 +130,7 @@ export default function CardListPage() {
       title="知识卡"
       showAccount={false}
       backTo={{ to: '/', label: '返回知识森林' }}
-      scene="none"
+      scene="graph"
       actions={
         <>
           {state.status === 'success' ? (

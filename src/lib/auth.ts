@@ -54,17 +54,23 @@ function toMessage(error: unknown): string {
   return '未知错误'
 }
 
-/** 启动时读一次当前用户：浏览器预览 / 读取失败都按游客处理，不阻塞界面 */
-export async function refreshCurrentUser(): Promise<void> {
+/**
+ * 启动时读一次当前用户：浏览器预览 / 读取失败都按游客处理，不阻塞界面。
+ * 返回值是最新一次 get_current_user 的结果，调用方可以直接据它判断登录态，
+ * 不必依赖挂载时那次异步刷新留在内存里的旧状态。
+ */
+export async function refreshCurrentUser(): Promise<UserAccount | null> {
   if (!isTauriRuntime()) {
     setState({ ...state, user: null, ready: true })
-    return
+    return null
   }
   try {
     const user = await invoke<UserAccount | null>('get_current_user')
     setState({ ...state, user, ready: true })
+    return user
   } catch {
     setState({ ...state, user: null, ready: true })
+    return null
   }
 }
 

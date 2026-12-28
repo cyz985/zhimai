@@ -3,11 +3,13 @@ import type { ChangeEvent, DragEvent } from 'react'
 
 interface NoteDropZoneProps {
   busy: boolean
+  /** 已选图片的预览地址：有值时在上传框内直接显示这张图片 */
+  previewUrl: string | null
   onSelectFile: (file: File) => void
 }
 
 /** 笔记图片上传区：只负责选文件，读图与调模型由页面完成 */
-export default function NoteDropZone({ busy, onSelectFile }: NoteDropZoneProps) {
+export default function NoteDropZone({ busy, previewUrl, onSelectFile }: NoteDropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -29,17 +31,33 @@ export default function NoteDropZone({ busy, onSelectFile }: NoteDropZoneProps) 
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
-        className="mt-5 flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-12 text-center"
+        className="mt-5 flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-canvas/60 px-6 py-8 text-center"
       >
-        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-          <rect x="6.5" y="10.5" width="27" height="20" rx="4" stroke="#B7BDB9" strokeWidth="1.4" />
-          <circle cx="15" cy="18" r="2.6" stroke="#B7BDB9" strokeWidth="1.4" />
-          <path d="M9 27l7-6 5 4 4.5-3.5L33 27" stroke="#B7BDB9" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-        <p className="text-body text-muted">{busy ? '正在识别图片…' : '上传图片'}</p>
-        <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
-          选择图片
-        </button>
+        {previewUrl ? (
+          <>
+            <img
+              src={previewUrl}
+              alt="已上传的笔记图片"
+              className="max-h-64 w-auto max-w-full rounded-lg border border-line object-contain"
+            />
+            <p className="text-body text-muted">{busy ? '正在识别图片…' : '已上传图片'}</p>
+            <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
+              重新选择
+            </button>
+          </>
+        ) : (
+          <>
+            <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <rect x="6.5" y="10.5" width="27" height="20" rx="4" stroke="#B7BDB9" strokeWidth="1.4" />
+              <circle cx="15" cy="18" r="2.6" stroke="#B7BDB9" strokeWidth="1.4" />
+              <path d="M9 27l7-6 5 4 4.5-3.5L33 27" stroke="#B7BDB9" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            <p className="text-body text-muted">{busy ? '正在识别图片…' : '上传图片'}</p>
+            <button type="button" className="btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
+              选择图片
+            </button>
+          </>
+        )}
         <input
           ref={inputRef}
           type="file"

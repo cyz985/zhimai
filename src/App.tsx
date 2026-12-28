@@ -10,6 +10,7 @@ import type { DueReview } from './lib/types'
 import AuthPage from './pages/AuthPage'
 import CardListPage from './pages/CardListPage'
 import GraphPage from './pages/GraphPage'
+import KnowledgeListPage from './pages/KnowledgeListPage'
 import MistakeArchivePage from './pages/MistakeArchivePage'
 import MistakeDiagnosePage from './pages/MistakeDiagnosePage'
 import MistakeNewPage from './pages/MistakeNewPage'
@@ -186,12 +187,25 @@ export default function App() {
     void refreshCurrentUser()
   }, [])
 
-  // 每次启动最多自动弹一次；关闭后保持游客浏览，不在路由切换时反复弹出
+  // 每次启动最多自动弹一次：封面期间不弹；弹之前再用最新一次 get_current_user 结果判定，
+  // 避免挂载时那次异步刷新还没回来、把已登录用户误判成游客
   useEffect(() => {
-    if (!ready || user || coverVisible || autoPrompted.current) return
+    if (coverVisible || autoPrompted.current) return
     autoPrompted.current = true
-    if (!dialogOpen) openAuthDialog()
-  }, [coverVisible, dialogOpen, ready, user])
+
+    let cancelled = false
+
+    void (async () => {
+      const current = await refreshCurrentUser()
+      // 已保存的登录态有效时绝不自动弹层，只有确认是游客才弹这一次
+      if (cancelled || current) return
+      openAuthDialog()
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [coverVisible])
 
   const dismissCover = useCallback(() => {
     setCoverVisible(false)
@@ -222,6 +236,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<GraphPage />} />
           <Route path="/cards" element={<CardListPage />} />
+          <Route path="/points/basic" element={<KnowledgeListPage kind="basic" />} />
+          <Route path="/points/weak" element={<KnowledgeListPage kind="weak" />} />
           <Route path="/notes/import" element={<NoteImportPage />} />
           <Route path="/mistakes/new" element={<MistakeNewPage />} />
           <Route path="/mistakes" element={<MistakeArchivePage />} />

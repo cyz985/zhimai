@@ -20,6 +20,7 @@ use crate::error::AppError;
 
 pub mod explanation;
 pub mod matching;
+pub mod ocr;
 pub mod review_rounds;
 pub mod structure;
 
@@ -33,6 +34,14 @@ const VISION_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// 上游错误摘要长度，避免把整段 HTML 错误页抛给用户
 const ERROR_SNIPPET: usize = 300;
+/// 识别业务的等待上限：用户等超过 5 秒就该拿到明确说法，而不是一直转圈
+const OCR_TIMEOUT: Duration = Duration::from_secs(5);
+/// 识别不出可确认文字时的统一提示，前端原样展示给用户
+const BLURRY_MESSAGE: &str = "图片模糊，暂时无法识别";
+/// 提示词要求模型在整张图都不可辨认时只回这一句标记（与提示词里的字面量保持一致）
+const BLURRY_MARKER: &str = "IMAGE_BLURRY";
+/// 有效字符数下限：去掉空白标点后不足 2 个视为没认出来，不当成识别成功
+const MIN_EFFECTIVE_CHARS: usize = 2;
 
 const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com";
 const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-chat";
@@ -41,9 +50,14 @@ const DEFAULT_VL_MODEL: &str = "Qwen/Qwen3-VL-8B-Instruct";
 
 /// 图生文的默认指令：只做识别，不做整理，整理交给 DeepSeek。
 /// 提示词常量化，后续调整识别效果只改这里。
+/// 必须明确禁止「猜字」：否则模糊照片会被模型按上下文补出一段并不存在的笔记，
+/// 这会污染知识卡与错题，比识别失败更糟。
 const DEFAULT_IMAGE_PROMPT: &str =
-    "请把这张图片里的笔记内容完整、忠实地转写成中文文字。严格保持原有的换行、编号、层级与排版顺序；\
-     公式、符号保留原样；看不清的地方用【?】标注，不要臆造内容。只输出转写结果，不要额外解释。";
+    "请只转写图片中清晰可辨的文字，严格忠实原文，保持原有的换行、编号、层级与排版顺序；\
+     公式、符号保留原样。若图片整体模糊、反光、过暗、分辨率过低，或某个字词无法看清，\
+     禁止猜测、禁止补全、禁止根据上下文编造，看不清的地方不要输出任何猜测文字。\
+     若整张图没有任何一段文字能够确认（或大部分文字无法辨认），只输出这一句固定标记：IMAGE_BLURRY。\
+     不要输出【?】之类的占位符，也不要输出任何解释。";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -291,7 +305,27 @@ fn normalize_mime(mime_type: Option<&str>) -> Result<&'static str, AppError> {
     }
 }
 
-/// 图生文：Qwen3 VL（硅基流动），图片以 base64 data URL 放进 image_url 字段
+/// 识别不出可确认文字时的统一错误：调用方与前端都只看到这一句可读提示
+fn blurry_error() -> AppError {
+    AppError::AiUpstream(BLURRY_MESSAGE.to_string())
+}
+
+/// 有效字符：只数字母、数字与文字，空白、标点、符号都不算，
+/// 避免模型只回一个「。」或一个被截断的字也被当成识别成功。
+fn effective_char_count(text: &str) -> usize {
+    text.chars().filter(|ch| ch.is_alphanumeric()).count()
+}
+
+/// 验收识别结果：出现模糊标记、空串、有效字符不足 2 个都算没认出来。
+/// 标记与空串绝不能当正文返回前端，否则界面会显示一段假文字。
+fn accept_recognized_text(raw: &str) -> Result<String, AppError> {
+    if raw.contains(BLURRY_MARKER) || effective_char_count(raw) < MIN_EFFECTIVE_CHARS {
+        return Err(blurry_error());
+    }
+    Ok(raw.to_string())
+}
+
+/// 图生文：配了视觉模型 Key 走 Qwen3 VL（硅基流动），没有 Key 或调用失败时降级到系统离线 OCR
 pub async fn describe_image(
     image_base64: &str,
     mime_type: Option<&str>,
@@ -309,13 +343,55 @@ pub async fn describe_image(
     }
 
     let mime = normalize_mime(mime_type)?;
-    let api_key = require_key("SILICONFLOW_API_KEY", "图片识别")?;
-    let base_url = env_or("SILICONFLOW_BASE_URL", DEFAULT_SILICONFLOW_BASE_URL);
-    let model = env_or("SILICONFLOW_VL_MODEL", DEFAULT_VL_MODEL);
     let instruction = prompt
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
         .unwrap_or(DEFAULT_IMAGE_PROMPT);
+
+    // 没有视觉 Key 的用户不该被卡住：直接用系统自带 OCR
+    if config::active_key("SILICONFLOW_API_KEY").0.is_none() {
+        return match offline_recognize(image_base64).await {
+            Ok(text) => Ok(text),
+            // 离线也没认出字：真正原因是图片看不清，别用配置提示盖住它
+            Err(AppError::AiUpstream(message)) if message == BLURRY_MESSAGE => Err(blurry_error()),
+            Err(error) => Err(AppError::AiConfig(format!(
+                "未检测到 SILICONFLOW_API_KEY，系统离线识别也不可用：{error}"
+            ))),
+        };
+    }
+
+    // 云端识别给 5 秒总超时：等到这一步还没结果，说明图片很可能模糊到模型给不出答案，
+    // 此时不再降级去猜字，直接把「看不清」告诉用户
+    let cloud = match tokio::time::timeout(
+        OCR_TIMEOUT,
+        describe_image_cloud(base64, mime, instruction),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => return Err(blurry_error()),
+    };
+
+    match cloud {
+        // 模型按提示词回了标记或近乎空串时，按识别失败处理，不把标记带给前端
+        Ok(text) => accept_recognized_text(&text),
+        // Key 失效、欠费、断网时再给一次离线机会，识别不出来才把云端错误抛回去
+        Err(error) => match offline_recognize(image_base64).await {
+            Ok(text) => Ok(text),
+            Err(_) => Err(error),
+        },
+    }
+}
+
+/// 云端通道：Qwen3 VL，图片以 base64 data URL 放进 image_url 字段
+async fn describe_image_cloud(
+    base64: &str,
+    mime: &str,
+    instruction: &str,
+) -> Result<String, AppError> {
+    let api_key = require_key("SILICONFLOW_API_KEY", "图片识别")?;
+    let base_url = env_or("SILICONFLOW_BASE_URL", DEFAULT_SILICONFLOW_BASE_URL);
+    let model = env_or("SILICONFLOW_VL_MODEL", DEFAULT_VL_MODEL);
 
     let payload = json!({
         "model": model,
@@ -343,4 +419,51 @@ pub async fn describe_image(
         "Qwen3 VL 图片识别",
     )
     .await
+}
+
+/// 离线识别放在阻塞线程里跑：系统 OCR 的等待会阻塞当前线程，不能占住 async 运行时。
+/// 同样受 5 秒业务超时约束：超时、结果为空或不足 2 个有效字符都按「图片模糊」返回，
+/// 不把空串或不完整的碎片交给前端。
+async fn offline_recognize(image_base64: &str) -> Result<String, AppError> {
+    let input = image_base64.to_string();
+    let joined = tauri::async_runtime::spawn_blocking(move || ocr::recognize(&input));
+    let text = match tokio::time::timeout(OCR_TIMEOUT, joined).await {
+        Ok(joined) => joined
+            .map_err(|error| AppError::Application(format!("离线识别线程异常：{error}")))??,
+        Err(_) => return Err(blurry_error()),
+    };
+    accept_recognized_text(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_blurry(error: &AppError) -> bool {
+        matches!(error, AppError::AiUpstream(message) if message == BLURRY_MESSAGE)
+    }
+
+    #[test]
+    fn blurry_marker_becomes_readable_error() {
+        // 模型照提示词回标记时，必须转成可读提示，不能把标记显示给用户
+        let error = accept_recognized_text(BLURRY_MARKER).expect_err("标记应视为识别失败");
+        assert!(is_blurry(&error));
+
+        let wrapped = accept_recognized_text("图片太模糊，IMAGE_BLURRY").expect_err("含标记也应失败");
+        assert!(is_blurry(&wrapped));
+    }
+
+    #[test]
+    fn blank_or_fragmentary_text_becomes_blurry_error() {
+        for raw in ["", "   ", "\n\t", "。", "a", "…"] {
+            let error = accept_recognized_text(raw).expect_err("空串与碎片都应视为识别失败");
+            assert!(is_blurry(&error), "{raw:?} 应报 BLURRY_MESSAGE");
+        }
+    }
+
+    #[test]
+    fn normal_text_is_returned_untouched() {
+        let text = "细胞膜控制物质进出\n1. 主动运输需要载体与能量";
+        assert_eq!(accept_recognized_text(text).expect("正常文字应通过"), text);
+    }
 }

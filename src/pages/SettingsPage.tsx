@@ -11,11 +11,31 @@ const SOURCE_STYLE = {
   missing: 'border-mastery-red/25 bg-mastery-red/10 text-mastery-red',
 }
 
+/** 打码展示：固定长度圆点，不暴露真实 Key 长度 */
+const MASK_DOT = '•'
+const MASKED_LENGTH = 12
+const MASKED_VISIBLE_TAIL = 10
+
+/**
+ * 打码串只做展示：把用户这一次真正敲进来的内容从新值里解出来，
+ * 避免出现「在圆点后面追加字符」或把圆点写进草稿。
+ */
+function resolveTypedValue(next: string, maskedText: string): string {
+  if (next === maskedText) return ''
+  // 聚焦时已全选，浏览器会把整段打码串替换掉，next 本身就是新输入
+  if (next.length <= maskedText.length) return ''
+  if (next.includes(maskedText)) return next.replace(maskedText, '')
+  // 在打码串中间插入时剔除圆点，保证草稿里没有打码字符
+  return next.split(MASK_DOT).join('')
+}
+
 interface KeyFieldProps {
   id: string
   label: string
   badge: string
   value: string
+  /** 后端只回传打码值（如 sk-1****cdef），用于显示「前 2 位 + 圆点」 */
+  masked: string
   source: KeySource
   visible: boolean
   disabled: boolean
@@ -23,12 +43,13 @@ interface KeyFieldProps {
   onToggleVisible: () => void
 }
 
-/** 单个 Key 输入框：默认密码态，不显示任何占位文字 */
+/** 单个 Key 输入框：已配置且未输入新 Key 时一直显示打码串，不显示任何占位文字 */
 function KeyField({
   id,
   label,
   badge,
   value,
+  masked,
   source,
   visible,
   disabled,
@@ -36,6 +57,17 @@ function KeyField({
   onToggleVisible,
 }: KeyFieldProps) {
   const configured = source !== 'missing'
+  const maskedText = configured
+    ? visible
+      ? `${masked.slice(0, 2)}${MASK_DOT.repeat(MASKED_VISIBLE_TAIL)}`
+      : MASK_DOT.repeat(MASKED_LENGTH)
+    : ''
+  // 草稿为空且已接入时显示打码态；一旦开始输入新 Key 就恢复正常编辑
+  const showingMasked = configured && value.length === 0
+
+  const handleChange = (next: string) => {
+    onChange(showingMasked ? resolveTypedValue(next, maskedText) : next)
+  }
 
   return (
     <div>
@@ -52,9 +84,13 @@ function KeyField({
       <div className="mt-2 flex items-stretch gap-2">
         <input
           id={id}
-          type={visible ? 'text' : 'password'}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
+          type={showingMasked || visible ? 'text' : 'password'}
+          value={showingMasked ? maskedText : value}
+          onChange={(event) => handleChange(event.target.value)}
+          // 打码态聚焦即全选，用户按键直接整体替换成新 Key
+          onFocus={(event) => {
+            if (showingMasked) event.currentTarget.select()
+          }}
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
@@ -169,10 +205,7 @@ export default function SettingsPage({
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5">
         {current && !current.deepseekConfigured ? (
           <div className="rounded-card border border-accent/30 bg-accent/5 p-4">
-            <p className="text-body font-semibold text-accent">请先填写 API Key</p>
-            <p className="mt-1 text-body text-muted">
-              没有 DeepSeek Key 时，生成知识卡、错题讲解、复习计划都无法使用。填好点「保存」即生效，不用重启。
-            </p>
+            <p className="text-body font-semibold text-accent">进入 API Key，解锁功能</p>
           </div>
         ) : null}
 
@@ -195,6 +228,7 @@ export default function SettingsPage({
             label="DeepSeek API Key"
             badge="必填 · 文字生成"
             value={deepseekKey}
+            masked={current?.deepseekMasked ?? ''}
             source={current?.deepseekSource ?? 'missing'}
             visible={deepseekVisible}
             disabled={saving}
@@ -207,6 +241,7 @@ export default function SettingsPage({
             label="硅基流动 API Key"
             badge="可选 · 拍照识别"
             value={siliconflowKey}
+            masked={current?.siliconflowMasked ?? ''}
             source={current?.siliconflowSource ?? 'missing'}
             visible={siliconflowVisible}
             disabled={saving}
@@ -231,11 +266,7 @@ export default function SettingsPage({
             >
               {testing ? '正在测试…' : '测试连接'}
             </button>
-            <span className="text-hint text-muted">
-              {dirty
-                ? '保存只写入本机 config.json，不会上传到任何服务器'
-                : '输入新的 Key 才能保存；留空表示保持现有 Key 不变'}
-            </span>
+            <span className="text-hint text-muted">输入新 key，重新保存</span>
           </div>
 
           {!canTest ? (

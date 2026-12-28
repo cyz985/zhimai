@@ -44,6 +44,8 @@ export default function MistakeNewPage() {
   const [selectedPointId, setSelectedPointId] = useState<number | null>(null)
   const [customReason, setCustomReason] = useState('')
   const [newPoint, setNewPoint] = useState<NewKnowledgePointDraft | null>(null)
+  /** 低置信度下的取舍：默认挂到已有知识点，只有用户主动切到新建才建新节点 */
+  const [lowMode, setLowMode] = useState<'attach' | 'new'>('attach')
   const [errorType, setErrorType] = useState<MistakeErrorType>('概念不清')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<ConfirmMistakeOutcome | null>(null)
@@ -162,7 +164,13 @@ export default function MistakeNewPage() {
       if (result.tier === 'high') {
         setSelectedPointId(result.candidates[0]?.knowledgePointId ?? null)
       }
-      if (result.tier === 'low') setNewPoint(result.newPoint)
+      if (result.tier === 'low') {
+        // 低置信度也先走「挂到已有知识点」：有候选就默认选最高分那条，没有就留空让用户自己选
+        setLowMode('attach')
+        setSelectedPointId(result.candidates[0]?.knowledgePointId ?? null)
+        // 新知识点草稿先存着，用户切到「新建知识点」时才展示表单
+        setNewPoint(result.newPoint)
+      }
       const message =
         result.tier === 'high'
           ? '已给出高置信度建议，请核对理由后确认'
@@ -186,7 +194,7 @@ export default function MistakeNewPage() {
     if (!matchResult || saving) return
 
     let request: ConfirmMistakeRequest
-    if (matchResult.tier === 'low') {
+    if (matchResult.tier === 'low' && lowMode === 'new') {
       if (knowledgeState.status !== 'success') {
         setToast({ tone: 'error', message: '已有知识点列表尚未就绪，请先重试加载再确认关系' })
         return
@@ -223,7 +231,7 @@ export default function MistakeNewPage() {
       }
     } else {
       if (selectedPointId === null) {
-        setToast({ tone: 'error', message: '请先选择一个候选知识点，或改挂到其他知识点' })
+        setToast({ tone: 'error', message: '请先选择一个已有知识点，或点「新建知识点」' })
         return
       }
       const reason = selectedCandidate?.reason ?? customReason.trim()
@@ -254,7 +262,10 @@ export default function MistakeNewPage() {
       reloadKnowledge()
       setToast({
         tone: 'success',
-        message: `已挂到「${outcome.mistake.knowledgePointName}」，该知识点错题数现为 ${outcome.knowledgePointMistakesCount}`,
+        message:
+          request.newPoint !== null
+            ? `已新建知识点「${outcome.mistake.knowledgePointName}」并挂载错题，知识森林新增一朵小花`
+            : `已挂到「${outcome.mistake.knowledgePointName}」，该知识点错题数现为 ${outcome.knowledgePointMistakesCount}`,
       })
     } catch (error) {
       setToast({
@@ -488,14 +499,116 @@ export default function MistakeNewPage() {
               </div>
             ) : null}
 
-            {matchResult.tier === 'low' && newPoint ? (
+            {matchResult.tier === 'low' ? (
               <div className="rounded-card border border-line bg-canvas/60 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-body font-medium text-ink">低置信度：按新知识点处理</p>
+                  <p className="text-body font-medium text-ink">低置信度：优先挂到已有知识点，确实都不合适再新建</p>
                   <span className="rounded-full border border-line bg-white px-2.5 py-1 text-hint text-muted">最高匹配 {matchResult.confidence}%</span>
                 </div>
 
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={lowMode === 'attach' ? 'btn-primary' : 'btn-ghost'}
+                    onClick={() => setLowMode('attach')}
+                    disabled={saving}
+                  >
+                    挂到已有知识点
+                  </button>
+                  <button
+                    type="button"
+                    className={lowMode === 'new' ? 'btn-primary' : 'btn-ghost'}
+                    onClick={() => setLowMode('new')}
+                    disabled={saving}
+                  >
+                    新建知识点（新增一朵小花）
+                  </button>
+                </div>
+
+                {lowMode === 'attach' ? (
+                  <div className="mt-4 space-y-4">
+                    {matchResult.candidates.length > 0 ? (
+                      <div role="radiogroup" aria-label="候选知识点" className="space-y-3">
+                        <p className="text-body text-ink">选中一个已有知识点</p>
+                        {matchResult.candidates.map((candidate) => (
+                          <label
+                            key={candidate.knowledgePointId}
+                            className={`block cursor-pointer rounded-card border p-4 transition-colors ${
+                              selectedPointId === candidate.knowledgePointId ? 'border-primary bg-primary-soft' : 'border-line bg-canvas/60'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <input
+                                type="radio"
+                                name="low-knowledge-candidate"
+                                className="mt-1"
+                                checked={selectedPointId === candidate.knowledgePointId}
+                                onChange={() => {
+                                  setSelectedPointId(candidate.knowledgePointId)
+                                  setCustomReason('')
+                                }}
+                                disabled={saving}
+                              />
+                              <div>
+                                <p className="text-body font-medium text-ink">{candidate.name} · {candidate.confidence}%</p>
+                                <p className="mt-1 text-hint leading-6 text-muted">理由：{candidate.reason}</p>
+                              </div>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="rounded-card border border-line bg-canvas/60 p-4">
+                      <label htmlFor="low-custom-point" className="text-body font-medium text-ink">改挂到其他已有知识点</label>
+                      <select
+                        id="low-custom-point"
+                        className="mt-2 w-full rounded-lg border border-line bg-white p-2.5 text-body text-ink"
+                        value={customSelection ? selectedPointId?.toString() ?? '' : ''}
+                        onChange={(event) => {
+                          setSelectedPointId(
+                            event.target.value
+                              ? Number(event.target.value)
+                              : matchResult.candidates[0]?.knowledgePointId ?? null,
+                          )
+                          setCustomReason('')
+                        }}
+                        disabled={saving || knowledgeState.status !== 'success'}
+                      >
+                        <option value="">不选，使用上方候选</option>
+                        {points
+                          .filter((point) => !matchResult.candidates.some((candidate) => candidate.knowledgePointId === point.id))
+                          .map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}
+                      </select>
+                      {knowledgeState.status === 'error' ? (
+                        <div className="mt-2 text-hint text-mastery-red">
+                          <p>{knowledgeState.message}，暂不能改挂。</p>
+                          <button type="button" className="mt-1 underline" onClick={reloadKnowledge}>重试加载知识点</button>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {customSelection ? (
+                      <div>
+                        <label htmlFor="low-custom-reason" className="text-body font-medium text-ink">人工改挂理由（必填）</label>
+                        <textarea
+                          id="low-custom-reason"
+                          rows={3}
+                          maxLength={600}
+                          value={customReason}
+                          onChange={(event) => setCustomReason(event.target.value)}
+                          disabled={saving}
+                          placeholder="说明这道题为什么应挂到你选择的知识点。人工改挂不会沿用其他候选的置信度。"
+                          className="mt-2 w-full resize-y rounded-lg border border-line bg-canvas/60 p-3 text-body leading-6 text-ink"
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ) : newPoint ? (
+                  <div className="mt-4">
+                    <p className="text-body font-medium text-ink">新建知识点（确认后会在知识森林新增一朵小花）</p>
+
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
                   <div>
                     <label htmlFor="new-point-name" className="text-hint font-medium text-ink">知识点名称</label>
                     <input
@@ -612,17 +725,21 @@ export default function MistakeNewPage() {
                   </div>
                 )}
 
-                <label htmlFor="relation-reason" className="mt-4 block text-hint font-medium text-ink">关系建议与理由（选择关系后必填）</label>
-                <textarea
-                  id="relation-reason"
-                  rows={2}
-                  maxLength={600}
-                  value={newPoint.relationReason}
-                  onChange={(event) => updateNewPoint({ relationReason: event.target.value })}
-                  disabled={saving || points.length === 0}
-                  placeholder="例如：先掌握二叉树遍历，再学习 AVL 的旋转调整。"
-                  className="mt-1.5 w-full resize-y rounded-lg border border-line bg-white p-2.5 text-body leading-6 text-ink disabled:opacity-60"
-                />
+                    <label htmlFor="relation-reason" className="mt-4 block text-hint font-medium text-ink">关系建议与理由（选择关系后必填）</label>
+                    <textarea
+                      id="relation-reason"
+                      rows={2}
+                      maxLength={600}
+                      value={newPoint.relationReason}
+                      onChange={(event) => updateNewPoint({ relationReason: event.target.value })}
+                      disabled={saving || points.length === 0}
+                      placeholder="例如：先掌握二叉树遍历，再学习 AVL 的旋转调整。"
+                      className="mt-1.5 w-full resize-y rounded-lg border border-line bg-white p-2.5 text-body leading-6 text-ink disabled:opacity-60"
+                    />
+                  </div>
+                ) : (
+                  <p className="mt-3 text-hint text-mastery-red">新知识点草稿缺失，请重新匹配</p>
+                )}
               </div>
             ) : null}
 
@@ -650,7 +767,11 @@ export default function MistakeNewPage() {
                   }}
                   disabled={saving}
                 >
-                  {saving ? '正在写入…' : matchResult.tier === 'low' ? '确认新建知识点并挂载' : '确认挂载'}
+                  {saving
+                    ? '正在写入…'
+                    : matchResult.tier === 'low' && lowMode === 'new'
+                      ? '确认新建知识点并挂载'
+                      : '确认挂载'}
                 </button>
               </div>
             </div>

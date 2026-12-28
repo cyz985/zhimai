@@ -1,4 +1,4 @@
-import type { NoteCardDraft, QuizItem } from '../../lib/types'
+import type { NoteCardDraft } from '../../lib/types'
 
 interface CardDraftEditorProps {
   draft: NoteCardDraft
@@ -11,10 +11,9 @@ interface CardDraftEditorProps {
 const inputClass =
   'w-full rounded-lg border border-line bg-canvas/60 px-3 py-2 text-body text-ink placeholder:text-muted/60'
 
-/** 与 Rust 侧清洗规则保持一致：核心要点 2-4 条，自测题 1-2 道 */
+/** 与 Rust 侧清洗规则保持一致：核心要点 2-4 条 */
 const MIN_KEY_POINTS = 2
 const MAX_KEY_POINTS = 4
-const MAX_QUIZ = 2
 
 /** 单张知识卡草稿的编辑器：只接收 props，不发起任何请求 */
 export default function CardDraftEditor({
@@ -24,27 +23,6 @@ export default function CardDraftEditor({
   onChange,
   onRemove,
 }: CardDraftEditorProps) {
-  const updateQuiz = (position: number, patch: Partial<QuizItem>) => {
-    onChange({
-      ...draft,
-      quiz: draft.quiz.map((item, itemIndex) =>
-        itemIndex === position ? { ...item, ...patch } : item,
-      ),
-    })
-  }
-
-  const addQuiz = () => {
-    if (draft.quiz.length >= MAX_QUIZ) return
-    onChange({ ...draft, quiz: [...draft.quiz, { q: '', a: '' }] })
-  }
-
-  const removeQuiz = (position: number) => {
-    onChange({
-      ...draft,
-      quiz: draft.quiz.filter((_, itemIndex) => itemIndex !== position),
-    })
-  }
-
   /** 核心要点按条编辑：2-4 条，删到只剩 1 条时不再允许删除 */
   const updateKeyPoint = (position: number, value: string) => {
     onChange({
@@ -162,11 +140,11 @@ export default function CardDraftEditor({
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-hint text-muted">
-            {draft.keyPoints.length < MIN_KEY_POINTS
-              ? `建议至少写 ${MIN_KEY_POINTS} 条，才能覆盖一个完整知识点。`
-              : '每条一句话，入库后就是这张卡的主要内容。'}
-          </p>
+          {draft.keyPoints.length < MIN_KEY_POINTS ? (
+            <p className="mt-1 text-hint text-muted">
+              建议至少写 {MIN_KEY_POINTS} 条，才能覆盖一个完整知识点。
+            </p>
+          ) : null}
         </div>
 
         <div>
@@ -193,64 +171,9 @@ export default function CardDraftEditor({
             type="text"
             value={draft.prerequisites.join('、')}
             disabled={disabled}
-            placeholder="用顿号分隔，例如：细胞结构、酶的活性"
             onChange={(event) => updatePrerequisites(event.target.value)}
             className={`mt-1.5 ${inputClass}`}
           />
-          <p className="mt-1 text-hint text-muted">只填已经存在的知识点名称，找不到的名称不会连边。</p>
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="field-label">自测题</span>
-            <button
-              type="button"
-              onClick={addQuiz}
-              disabled={disabled || draft.quiz.length >= MAX_QUIZ}
-              className="text-hint text-muted transition-colors hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              添加一题
-            </button>
-          </div>
-          {draft.quiz.length === 0 ? (
-            <p className="mt-1.5 text-hint text-muted">还没有自测题，可以留空或手动补一道。</p>
-          ) : (
-            <ul className="mt-1.5 space-y-2">
-              {draft.quiz.map((item, position) => (
-                <li key={`${draft.name}-quiz-${position}`} className="rounded-lg border border-line bg-canvas/50 p-2.5">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={item.q}
-                      disabled={disabled}
-                      placeholder="问题"
-                      aria-label={`第 ${position + 1} 题的问题`}
-                      onChange={(event) => updateQuiz(position, { q: event.target.value })}
-                      className={inputClass}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeQuiz(position)}
-                      disabled={disabled}
-                      aria-label={`删除第 ${position + 1} 题`}
-                      className="shrink-0 text-hint text-muted transition-colors hover:text-accent disabled:opacity-50"
-                    >
-                      删除
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={item.a}
-                    disabled={disabled}
-                    placeholder="答案"
-                    aria-label={`第 ${position + 1} 题的答案`}
-                    onChange={(event) => updateQuiz(position, { a: event.target.value })}
-                    className={`mt-2 ${inputClass}`}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
 
         {draft.sourceQuote ? (

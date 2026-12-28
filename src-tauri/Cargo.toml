@@ -31,6 +31,18 @@ sha2 = "0.11"
 getrandom = "0.2"
 # B 站跳转：用系统默认浏览器打开搜索页（权限见 capabilities/default.json）
 tauri-plugin-shell = "2"
+# 离线 OCR：图片以 base64 从前端传来，这里解回字节再交给系统 OCR
+base64 = "0.22"
+
+# 没有视觉模型 Key 时用系统自带 OCR 兜底（不联网、不收费）
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+] }
 
 [profile.release]
 codegen-units = 1

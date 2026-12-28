@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import PageShell from '../components/layout/PageShell'
 import { openAuthDialog, requireLogin, useAuthState } from '../lib/auth'
 import { MASTERY_BAND_DOT, MASTERY_BAND_HEX, MASTERY_BAND_LABEL, isUnassessed, masteryBand } from '../lib/constants'
 import {
   fetchKnowledgePrescription,
-  generateReviewPlan,
+  generateRound1Quiz,
+  generateRound2Prompt,
+  generateRound3Quiz,
   listDueReviews,
   submitReview,
 } from '../lib/diagnoses'
@@ -15,8 +17,11 @@ import type {
   DiagnosisRecord,
   DueReview,
   KnowledgePointNode,
-  QuizItem,
   ReviewOutcome,
+  Round2Grade,
+  Round2Prompt,
+  RoundGrade,
+  RoundQuestion,
 } from '../lib/types'
 
 interface ScoreOption {
@@ -63,6 +68,50 @@ async function resolveTarget(pointId: number): Promise<ReviewTarget> {
   const symptom = prescription.symptoms[0]
   if (symptom) return { mistakeId: symptom.mistakeId, diagnosisId: null }
   throw new Error('这个知识点还没有挂载错题，暂时无法回写复习结果')
+}
+
+/** 复习计划的三轮，与计划页同一口径：reviewLevel 是已过的轮次 */
+const ROUND_LABEL: Record<1 | 2 | 3, string> = {
+  1: '自测题',
+  2: '复述',
+  3: '迁移测试',
+}
+
+/** 与计划页共用同一份复习记录：键名或结构不一致，计划页那一轮就看不到得分 */
+const RECORDS_KEY_PREFIX = 'zhimai.review-records:'
+
+/** 按轮次写入的记录：字段名与计划页 ReviewRecord 一一对应，轮次决定哪组字段有值 */
+interface ReviewRecordDraft {
+  id: string
+  round: 1 | 2 | 3
+  createdAt: string
+  questions?: RoundQuestion[]
+  userAnswers?: Record<number, string>
+  grade?: RoundGrade
+  retellText?: string
+  retellGrade?: Round2Grade
+}
+
+/** 已有记录解析失败就当没有，不能让坏数据挡住这次回写 */
+function readReviewRecords(mistakeId: number): unknown[] {
+  try {
+    const raw = window.localStorage.getItem(`${RECORDS_KEY_PREFIX}${mistakeId}`)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+/** 新记录放数组最前，与计划页写入顺序一致；写失败只丢历史，不影响后端回写 */
+function appendReviewRecord(mistakeId: number, record: ReviewRecordDraft): void {
+  const next = [record, ...readReviewRecords(mistakeId)]
+  try {
+    window.localStorage.setItem(`${RECORDS_KEY_PREFIX}${mistakeId}`, JSON.stringify(next))
+  } catch {
+    // 本机存不下时只丢历史记录，掌握度与下次复习日期以后端为准
+  }
 }
 
 function LoadingLines({ text }: { text: string }) {
@@ -112,12 +161,19 @@ interface ReviewItemProps {
 
 /** 单条待复习：展开后才读处方、出题，收起时不留请求 */
 function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: ReviewItemProps) {
+  /** 与计划页一致：已过 0 轮做第 1 轮，已过 1 轮做第 2 轮，2 轮及以上做第 3 轮 */
+  const round = Math.min(review.reviewLevel + 1, 3) as 1 | 2 | 3
   const [targetState, setTargetState] = useState<AsyncState<ReviewTarget>>({ status: 'idle' })
   const [prepareAttempt, setPrepareAttempt] = useState(0)
-  const [quiz, setQuiz] = useState<QuizItem[] | null>(null)
+  /** 第 1、3 轮的题目 */
+  const [questions, setQuestions] = useState<RoundQuestion[] | null>(null)
+  /** 第 2 轮只有一道固定句式的复述题 */
+  const [retellPrompt, setRetellPrompt] = useState<Round2Prompt | null>(null)
   const [quizBusy, setQuizBusy] = useState(false)
   const [quizError, setQuizError] = useState('')
   const [quizNotice, setQuizNotice] = useState('')
+  /** 已经为哪一次准备出过题：effect 因依赖变化重跑时不再请求模型 */
+  const preparedRef = useRef<string | null>(null)
   /** 逐题作答：索引 → 用户写的答案，出题或提交失败都保留 */
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [score, setScore] = useState<number | null>(null)
@@ -126,6 +182,11 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
 
   useEffect(() => {
     if (!expanded) return
+    // 每次展开、重试、「再测一次」对应一个标记：同一标记只出一轮题，
+    // 收起再展开直接复用本地题目，也不会因为状态变化循环请求
+    const stamp = `${prepareAttempt}:${refreshQuiz ? 'refresh' : 'keep'}`
+    if (preparedRef.current === stamp) return
+
     let alive = true
     setQuizError('')
     setQuizNotice('')
@@ -147,24 +208,31 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
       if (!alive) return
       setTargetState({ status: 'success', data: target })
 
-      // 有现成自测题就直接复用，只有没有题或点「再测一次」时才花钱调模型
-      if (!refreshQuiz && review.quiz.length > 0) {
-        setQuiz(review.quiz)
-        return
-      }
-
       setQuizBusy(true)
       try {
-        const plan = await generateReviewPlan(target.mistakeId)
-        if (!alive) return
-        setQuiz(plan.quiz)
-        if (plan.quiz.length > 0) setQuizNotice('自测题由 AI 现场生成；先自己作答，再展开答案核对。')
+        if (round === 2) {
+          const prompt = await generateRound2Prompt(target.mistakeId)
+          if (!alive) return
+          setRetellPrompt(prompt)
+        } else {
+          const list =
+            round === 1
+              ? await generateRound1Quiz(target.mistakeId)
+              : await generateRound3Quiz(target.mistakeId)
+          if (!alive) return
+          setQuestions(list)
+        }
+        setQuizNotice('自测题由 AI 现场生成；先自己作答，再展开答案核对。')
+        // 题已拿到：之后再展开同一条就不再请求模型
+        preparedRef.current = stamp
       } catch (error) {
         if (!alive) return
         const message = error instanceof Error ? error.message : '出题失败，请稍后重试'
-        if (review.quiz.length > 0) {
-          setQuiz(review.quiz)
-          setQuizNotice(`重新出题失败，已复用上次的自测题。原因：${message}`)
+        // 手上有旧题就继续用旧题，并说明这次为什么没换成新题
+        const hasOld = round === 2 ? retellPrompt !== null : (questions?.length ?? 0) > 0
+        if (hasOld) {
+          setQuizNotice(`重新出题失败，已复用上次的题目。原因：${message}`)
+          preparedRef.current = stamp
         } else {
           setQuizError(message)
         }
@@ -176,10 +244,17 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
     return () => {
       alive = false
     }
-  }, [expanded, prepareAttempt, refreshQuiz, review.id, review.quiz])
+  }, [expanded, prepareAttempt, refreshQuiz, review.id, round, questions, retellPrompt])
 
   const target = targetState.status === 'success' ? targetState.data : null
-  const canSubmit = target !== null && score !== null && !submitting
+  /** 本轮一共要答几题：第 2 轮固定一题 */
+  const questionCount = round === 2 ? (retellPrompt ? 1 : 0) : (questions?.length ?? 0)
+  const allAnswered =
+    questionCount > 0 &&
+    Array.from({ length: questionCount }, (_, index) => (answers[index] ?? '').trim().length > 0).every(
+      Boolean,
+    )
+  const canSubmit = target !== null && score !== null && allAnswered && !submitting
 
   const handleSubmit = async () => {
     if (!target || score === null || submitting) return
@@ -187,6 +262,32 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
     setSubmitError('')
     try {
       const outcome = await submitReview(target.mistakeId, target.diagnosisId, score)
+      // 只有后端回写成功才记录本轮作答：计划页拿这条记录显示得分，这一轮不必再做一遍
+      const createdAt = new Date().toISOString()
+      if (round === 2) {
+        appendReviewRecord(target.mistakeId, {
+          id: `${Date.now()}-2`,
+          round: 2,
+          createdAt,
+          retellText: (answers[0] ?? '').trim(),
+          retellGrade: { score, correctExplanation: '', feedback: '', missingPoints: [] },
+        })
+      } else {
+        appendReviewRecord(target.mistakeId, {
+          id: `${Date.now()}-${round}`,
+          round,
+          createdAt,
+          questions: questions ?? [],
+          userAnswers: answers,
+          grade: {
+            score,
+            correctCount: 0,
+            totalCount: questions?.length ?? 0,
+            results: [],
+            overallComment: '',
+          },
+        })
+      }
       onCompleted(outcome)
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : '复习回写失败，请稍后重试')
@@ -213,7 +314,7 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
           <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-hint text-muted">
             <MasteryDot mastery={review.mastery} />
             <span>下次复习 {review.nextReviewAt.slice(0, 10)}</span>
-            <span>自测题 {review.quiz.length} 道</span>
+            <span>第 {round} 轮 · {ROUND_LABEL[round]}</span>
             <span>关联错题 {review.mistakesCount} 道</span>
           </p>
         </div>
@@ -233,7 +334,17 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
             />
           ) : null}
 
-          {quizBusy ? <LoadingLines text="正在按这个知识点出 1-2 道自测题…" /> : null}
+          {quizBusy ? (
+            <LoadingLines
+              text={
+                round === 1
+                  ? '正在生成第 1 轮自测题（选择 + 判断 + 简答）…'
+                  : round === 2
+                    ? '正在准备第 2 轮复述题…'
+                    : '正在生成第 3 轮迁移测试题（2 道选择）…'
+              }
+            />
+          ) : null}
 
           {quizError ? (
             <ErrorBanner message={`出题失败：${quizError}`} onRetry={() => setPrepareAttempt((value) => value + 1)} />
@@ -245,15 +356,39 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
             </p>
           ) : null}
 
-          {!quizBusy && !quizError && quiz !== null ? (
+          {!quizBusy && !quizError && (round === 2 ? retellPrompt !== null : questions !== null) ? (
             <>
-              {quiz.length > 0 ? (
+              {round === 2 ? (
                 <ol className="space-y-3">
-                  {quiz.map((item, index) => (
-                    <li key={`${review.id}-quiz-${index}-${item.q.slice(0, 8)}`} className="rounded-card border border-line bg-paper/70 px-4 py-3">
+                  <li className="rounded-card border border-line bg-paper/70 px-4 py-3">
+                    <p className="text-body leading-6 text-ink">1. {retellPrompt?.question}</p>
+                    <textarea
+                      value={answers[0] ?? ''}
+                      onChange={(event) =>
+                        setAnswers((previous) => ({ ...previous, 0: event.target.value }))
+                      }
+                      rows={3}
+                      placeholder="用自己的话复述一遍，再自评"
+                      className="mt-2 w-full resize-y rounded-lg border border-line bg-canvas/60 px-3 py-2 text-body leading-6 text-ink placeholder:text-muted/60"
+                    />
+                  </li>
+                </ol>
+              ) : (questions?.length ?? 0) > 0 ? (
+                <ol className="space-y-3">
+                  {(questions ?? []).map((item, index) => (
+                    <li key={`${review.id}-round-${round}-${index}-${item.question.slice(0, 8)}`} className="rounded-card border border-line bg-paper/70 px-4 py-3">
                       <p className="text-body leading-6 text-ink">
-                        {index + 1}. {item.q}
+                        {index + 1}. {item.question}
                       </p>
+                      {item.options.length > 0 ? (
+                        <div className="mt-1.5 space-y-0.5">
+                          {item.options.map((option) => (
+                            <p key={option} className="text-body leading-6 text-ink">
+                              {option}
+                            </p>
+                          ))}
+                        </div>
+                      ) : null}
                       <textarea
                         value={answers[index] ?? ''}
                         onChange={(event) =>
@@ -265,7 +400,10 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
                       />
                       <details className="mt-2">
                         <summary className="cursor-pointer text-hint text-primary">看答案</summary>
-                        <p className="mt-1.5 text-body leading-6 text-muted">{item.a}</p>
+                        <p className="mt-1.5 text-body leading-6 text-muted">{item.answer}</p>
+                        {item.explanation ? (
+                          <p className="mt-1.5 text-body leading-6 text-muted">{item.explanation}</p>
+                        ) : null}
                       </details>
                     </li>
                   ))}
@@ -313,7 +451,11 @@ function ReviewItem({ review, expanded, refreshQuiz, onToggle, onCompleted }: Re
                     {submitting ? '回写中…' : '提交复习'}
                   </button>
                   <span className="text-hint text-muted">
-                    {score === null ? '先选一个自评档位，再提交' : '提交后这条会从今日列表移走'}
+                    {score === null
+                      ? '先选一个自评档位，再提交'
+                      : allAnswered
+                        ? '提交后这条会从今日列表移走'
+                        : '先把上面的题答完'}
                   </span>
                 </div>
               </div>

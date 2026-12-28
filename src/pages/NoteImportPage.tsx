@@ -50,6 +50,8 @@ export default function NoteImportPage() {
   const [busy, setBusy] = useState<BusyChannel>(null)
   /** 最近一次图片识别出的文字：左侧按钮据此重新生成草稿 */
   const [lastOcrText, setLastOcrText] = useState('')
+  /** 已选图片预览：上传框内直接显示这张图片 */
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [generate, setGenerate] = useState<GenerateState>({ status: 'idle' })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<CreateCardsOutcome | null>(null)
@@ -76,6 +78,7 @@ export default function NoteImportPage() {
     setBusy('image')
     try {
       const dataUrl = await readFileAsDataUrl(file)
+      setPreviewUrl(dataUrl)
       const reply = await describeImageWithQwen({ base64: dataUrl, mimeType: file.type })
       if (mode === 'note') {
         const cleanText = reply.trim().slice(0, MAX_CHARS)
@@ -221,6 +224,7 @@ export default function NoteImportPage() {
 
           <NoteDropZone
             busy={busy === 'image'}
+            previewUrl={previewUrl}
             onSelectFile={(file) => requireLogin(() => void runImageOcr(file, 'note'))}
           />
 
@@ -321,8 +325,7 @@ export default function NoteImportPage() {
 
         {generate.status === 'empty' ? (
           <div className="mt-4 rounded-card border border-line bg-canvas/60 p-4">
-            <p className="text-body text-ink">这段内容没有拆出可用的知识点。</p>
-            <p className="mt-1 text-hint text-muted">补充定义、结论或公式后再试一次；已写的内容不会被清空。</p>
+            <p className="text-body text-ink">暂无提取出的知识点，换一张试试</p>
             <button
               type="button"
               className="btn-ghost mt-3"
